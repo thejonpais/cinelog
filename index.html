@@ -50,6 +50,21 @@ input:focus,select:focus{outline:2px solid var(--ac);border-color:transparent}
 .qb{right:6px;top:34px}.xb{left:6px}.qb.on{background:var(--ac)}
 .ct{padding:7px 2px 0}.ct .t{font-weight:600;font-size:14.5px;display:block;line-height:1.25}.ct .sub{color:var(--mu);font-size:12.5px;margin-top:2px}
 .why{margin-top:5px;display:flex;flex-direction:column;gap:3px}.why span{font-size:12px;color:var(--ac2);line-height:1.3}
+.pred-badge{position:absolute;right:6px;bottom:6px;z-index:1;background:rgba(0,0,0,.84);border:1px solid rgba(245,179,1,.55);color:var(--gold);padding:3px 7px;border-radius:8px;font-size:12px;font-weight:800;line-height:1.15;display:flex;flex-direction:column;align-items:flex-end;pointer-events:none}
+.pred-badge i{font-style:normal;font-size:8.5px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;color:#cfd5e3;margin-top:1px}
+.pred-badge.pred-high{border-color:rgba(47,191,113,.8)}
+.pred-badge.pred-high i{color:#9ff0c3}
+.pred-badge.pred-low{border-color:#5c6478;color:#e6c56a}
+.pred-why{margin-top:4px;font-size:11.5px;color:var(--ac2);line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.pred-panel{border-color:rgba(124,92,255,.45);background:linear-gradient(180deg,rgba(124,92,255,.1),var(--bg2))}
+.pred-score{font-size:26px;font-weight:800;color:var(--gold);margin:6px 0 8px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;line-height:1.1}
+.pred-score .muted{font-size:16px;font-weight:600}
+.pred-pill{font-size:11px;font-weight:700;letter-spacing:.4px;text-transform:uppercase;border:1px solid var(--line);border-radius:999px;padding:3px 8px;color:var(--mu)}
+.pred-pill.pred-high{border-color:var(--ok);color:#9ff0c3}
+.pred-pill.pred-med{border-color:var(--gold);color:var(--gold)}
+.pred-reasons{margin:8px 0 6px;padding-left:18px}
+.pred-reasons li{margin:4px 0}
+.pred-unlock{margin:8px 0 0}
 .scroller{display:flex;gap:12px;overflow-x:auto;padding-bottom:10px;-webkit-overflow-scrolling:touch}
 .scroller>*{flex:0 0 130px}
 .scroller.people>*{flex-basis:104px}
@@ -202,13 +217,15 @@ function snapOf(d,type){
   var cr=d.credits||{};
   var dirs=type==='tv'?(d.created_by||[]):(cr.crew||[]).filter(function(c){return c.job==='Director'});
   var seen={};dirs=dirs.filter(function(p){if(seen[p.id])return false;seen[p.id]=1;return true});
+  var kw=(d.keywords&&(d.keywords.keywords||d.keywords.results))||[];
   return {key:type+':'+d.id,id:d.id,type:type,title:d.title||d.name||'Untitled',year:yearOf(d.release_date||d.first_air_date),poster:d.poster_path||null,vote:d.vote_average||0,
-    genres:(d.genres||[]).map(function(g){return {id:g.id,name:g.name}}),
+    genres:(d.genres||[]).map(function(g){return {id:g.id,name:g.name}}),genre_ids:(d.genres||[]).map(function(g){return g.id}),
     cast:(cr.cast||[]).slice(0,8).map(function(p){return {id:p.id,name:p.name}}),
-    directors:dirs.map(function(p){return {id:p.id,name:p.name}})};
+    directors:dirs.map(function(p){return {id:p.id,name:p.name}}),
+    keywords:kw.slice(0,12).map(function(k){return {id:k.id,name:k.name}})};
 }
 async function getDetails(type,id){
-  return api('/'+type+'/'+id,{append_to_response:'credits,videos,watch/providers,recommendations,similar',include_video_language:'en,null'});
+  return api('/'+type+'/'+id,{append_to_response:'credits,videos,watch/providers,recommendations,similar,keywords',include_video_language:'en,null'});
 }
 function upsert(s,patch){
   var now=Date.now(),old=lib[s.key];
@@ -227,11 +244,12 @@ function card(it,o){
   o=o||{};var e=lib[it.key];
   var href='#/title/'+it.type+'/'+it.id;
   var why=o.why&&o.why.length?'<div class="why">'+o.why.map(function(w){return '<span>'+esc(w)+'</span>'}).join('')+'</div>':'';
+  var pwhy=why?'':predWhyHTML(it);
   var sub=[it.year,it.vote?'⭐ '+Number(it.vote).toFixed(1):''].filter(Boolean).join(' · ');
-  return '<div class="card" data-key="'+esc(it.key)+'"><a class="pl" href="'+href+'">'+poster(it)+'<span class="mk">'+markerHTML(e)+'</span><span class="tp">'+(it.type==='tv'?'TV':'FILM')+'</span></a>'+
+  return '<div class="card" data-key="'+esc(it.key)+'"><a class="pl" href="'+href+'">'+poster(it)+'<span class="mk">'+markerHTML(e)+'</span>'+predBadgeHTML(it)+'<span class="tp">'+(it.type==='tv'?'TV':'FILM')+'</span></a>'+
    (o.dismiss?'<button class="xb" data-act="dismiss" data-key="'+esc(it.key)+'" title="Not interested">✕</button>':'')+
    (o.quick===false?'':'<button class="qb'+(e&&e.status==='watchlist'?' on':'')+'" data-act="qw" data-type="'+it.type+'" data-id="'+it.id+'" title="Add to / remove from watchlist">🔖</button>')+
-   '<div class="ct"><a class="t" href="'+href+'">'+esc(it.title)+'</a><div class="sub">'+esc(o.sub||sub)+'</div>'+(o.sub2?'<div class="sub">'+esc(o.sub2)+'</div>':'')+why+'</div></div>';
+   '<div class="ct"><a class="t" href="'+href+'">'+esc(it.title)+'</a><div class="sub">'+esc(o.sub||sub)+'</div>'+(o.sub2?'<div class="sub">'+esc(o.sub2)+'</div>':'')+why+pwhy+'</div></div>';
 }
 function updateMarkers(key){
   $$('.card[data-key="'+key+'"]').forEach(function(c){
@@ -260,6 +278,135 @@ function buildProfile(){
   });
   function fin(m){return Object.keys(m).map(function(k){var o=m[k];o.aff=o.sum/(o.n+1.5);if(o.rs!=null)o.avg=o.rs/o.n;return o}).sort(function(x,y){return y.sum-x.sum})}
   return {genres:fin(g),actors:fin(a),directors:fin(d)};
+}
+
+/* CineLog predictor */
+var tasteCache=null;
+function invalidateTaste(){tasteCache=null;store.del('cinelog.recs')}
+function fmtPred(r){var n=Math.round(Number(r)*10)/10;return prefs.ratingStyle==='stars'?'★ '+(n/2).toFixed(1):n.toFixed(1)+'/10'}
+function shrink(n,k,raw){return (n/(n+k))*raw}
+function bump(map,id,name,rating){if(id==null||id===''||!name)return;var o=map[id]||(map[id]={id:id,name:name,n:0,rs:0});o.n++;o.rs+=rating;o.name=name}
+function getTaste(){
+  var rated=ratedEntries(),sig=rated.map(function(e){return e.key+':'+e.rating}).sort().join('|');
+  if(tasteCache&&tasteCache.sig===sig)return tasteCache;
+  var n=rated.length,mu=0,tmdbSum=0,tmdbN=0;
+  rated.forEach(function(e){mu+=e.rating;if(e.vote){tmdbSum+=e.vote;tmdbN++}});
+  mu=n?mu/n:6.5;
+  var G={},A={},D={},K={};
+  rated.forEach(function(e){
+    var names=normGenres((e.genres||[]).map(function(x){return x.name||x}).filter(Boolean));
+    if(!names.length&&e.genre_ids&&GENRES)names=normGenres(e.genre_ids.map(function(id){return GENRES[id]}).filter(Boolean));
+    names.forEach(function(name){bump(G,name,name,e.rating)});
+    (e.cast||[]).slice(0,8).forEach(function(p){if(p&&p.id)bump(A,p.id,p.name,e.rating)});
+    (e.directors||[]).forEach(function(p){if(p&&p.id)bump(D,p.id,p.name,e.rating)});
+    (e.keywords||[]).forEach(function(p){if(p&&(p.id||p.name))bump(K,p.id||p.name,p.name,e.rating)});
+  });
+  function pack(map,k){
+    var out={};
+    Object.keys(map).forEach(function(id){
+      var o=map[id],avg=o.rs/o.n;
+      out[id]={id:o.id,name:o.name,n:o.n,avg:avg,dev:shrink(o.n,k,avg-mu)};
+    });
+    return out;
+  }
+  var genres=pack(G,3),directors=pack(D,2),actors=pack(A,4),keywords=pack(K,5);
+  var topGenres=Object.keys(genres).map(function(k){return genres[k]}).filter(function(g){return g.n>=2}).sort(function(a,b){return (b.dev-a.dev)||(b.n-a.n)});
+  tasteCache={sig:sig,n:n,mu:mu,tmdbMean:tmdbN?tmdbSum/tmdbN:6.8,genres:genres,directors:directors,actors:actors,keywords:keywords,topGenres:topGenres};
+  return tasteCache;
+}
+function titleGenres(it){
+  var names=(it.genres||[]).map(function(g){return g.name||g}).filter(Boolean);
+  if(!names.length)names=(it.genre_ids||[]).map(function(id){return GENRES&&GENRES[id]}).filter(Boolean);
+  return normGenres(names);
+}
+function predict(it,opts){
+  opts=opts||{};
+  var deep=!!opts.deep,model=getTaste();
+  if(model.n<3)return {ready:false,pred:null,conf:'none',reasons:['Rate a few titles to unlock predictions']};
+  var mu=model.mu,hits=[];
+  titleGenres(it).forEach(function(name){
+    var g=model.genres[name];
+    if(g)hits.push({kind:'genre',name:g.name,n:g.n,avg:g.avg,dev:g.dev,w:1});
+  });
+  if(deep){
+    (it.directors||[]).forEach(function(p){
+      var d=model.directors[p.id];
+      if(d)hits.push({kind:'director',name:d.name,n:d.n,avg:d.avg,dev:d.dev,w:1.7});
+    });
+    (it.cast||[]).slice(0,6).forEach(function(p,i){
+      var a=model.actors[p.id];
+      if(a)hits.push({kind:'actor',name:a.name,n:a.n,avg:a.avg,dev:a.dev,w:0.75*(1-i*0.08)});
+    });
+    (it.keywords||[]).forEach(function(p){
+      var k=model.keywords[p.id]||model.keywords[p.name];
+      if(k)hits.push({kind:'keyword',name:k.name,n:k.n,avg:k.avg,dev:k.dev,w:0.4});
+    });
+  }
+  var wsum=0,dsum=0,ev=0;
+  hits.forEach(function(h){var ww=h.w*(h.n/(h.n+1));wsum+=ww;dsum+=ww*h.dev;ev+=h.n*h.w});
+  var adj=wsum?(dsum/wsum):0;
+  if(wsum<0.8)adj*=0.65;
+  var tmdb=Number(it.vote)||0,tmdbPred=mu;
+  if(tmdb>0){var calib=mu-(model.tmdbMean||6.8);tmdbPred=Math.max(1,Math.min(10,tmdb+calib))}
+  var wp=ev/(ev+5),pred=wp*(mu+adj)+(1-wp)*tmdbPred;
+  pred=Math.max(1,Math.min(10,Math.round(pred*10)/10));
+  var genreEv=0,dirEv=0,actEv=0;
+  hits.forEach(function(h){if(h.kind==='genre')genreEv+=h.n;else if(h.kind==='director')dirEv+=h.n;else if(h.kind==='actor')actEv+=h.n});
+  var conf='low';
+  if(dirEv>=2||(dirEv>=1&&genreEv>=3)||genreEv>=8||(genreEv>=4&&actEv>=3))conf='high';
+  else if(genreEv>=2||dirEv>=1||actEv>=2||ev>=3)conf='med';
+  if(!deep&&conf==='high'&&genreEv<6)conf='med';
+  var reasons=[],used={};
+  function addR(t){if(t&&!used[t]){used[t]=1;reasons.push(t)}}
+  if(model.topGenres[0]&&titleGenres(it).indexOf(model.topGenres[0].name)>=0&&model.topGenres[0].dev>0.15)addR(model.topGenres[0].name+' is your top genre');
+  hits.slice().sort(function(a,b){return Math.abs(b.dev)*Math.sqrt(b.n)*b.w-Math.abs(a.dev)*Math.sqrt(a.n)*a.w}).forEach(function(h){
+    if(reasons.length>=(deep?5:2))return;
+    if(h.kind==='director')addR('You rated '+h.n+' '+h.name+' '+(h.n===1?'title':'titles')+' '+fmtPred(h.avg)+' avg');
+    else if(h.kind==='actor')addR('You rated '+h.n+' title'+(h.n===1?'':'s')+' with '+h.name+' '+fmtPred(h.avg)+' avg');
+    else if(h.kind==='genre'){
+      if(used[h.name+' is your top genre'])return;
+      var delta=h.avg-mu;
+      if(delta>=0.4)addR('You rate '+h.name+' above your average');
+      else if(delta<=-0.4)addR('You tend to rate '+h.name+' below your average');
+      else addR('You\'ve rated '+h.n+' '+h.name+' title'+(h.n===1?'':'s')+' '+fmtPred(h.avg)+' avg');
+    }else if(h.kind==='keyword'&&Math.abs(h.dev)>=0.2)addR(h.dev>0?'You often like \u201c'+h.name+'\u201d stories':'You usually rate \u201c'+h.name+'\u201d titles lower');
+  });
+  if(deep&&tmdb>0&&reasons.length<5)addR('TMDB scores this '+tmdb.toFixed(1)+'/10');
+  if(!reasons.length)addR(tmdb>0?'Based on TMDB scores and your average rating':'Based on your average rating');
+  reasons=reasons.slice(0,deep?5:1);
+  return {ready:true,pred:pred,conf:conf,reasons:reasons};
+}
+function predBadgeHTML(it){
+  var e=lib[it.key];
+  if(e&&e.status==='watched')return '';
+  var p=predict(it,{deep:false});
+  if(!p.ready)return '';
+  var tip='Predicted '+fmtPred(p.pred)+' ('+p.pred+'/10) \u00b7 '+(p.conf==='med'?'medium':p.conf)+' confidence'+(p.reasons[0]?'. '+p.reasons[0]:'');
+  return '<span class="pred-badge pred-'+p.conf+'" data-pred="'+p.pred+'" data-conf="'+p.conf+'" title="'+esc(tip)+'">'+esc(fmtPred(p.pred))+'<i>'+esc(p.conf)+'</i></span>';
+}
+function predWhyHTML(it){
+  var e=lib[it.key];
+  if(e&&e.status==='watched')return '';
+  var p=predict(it,{deep:false});
+  if(!p.ready||!p.reasons||!p.reasons[0])return '';
+  return '<div class="pred-why">'+esc(p.reasons[0])+'</div>';
+}
+function predPanelHTML(it){
+  if(!it)return '';
+  var e=lib[it.key];
+  if(e&&e.status==='watched'&&e.rating)return '';
+  var p=predict(it,{deep:true});
+  var h='<div id="pred-panel" class="panel pred-panel" data-predictor="cinelog">';
+  h+='<div class="row"><b>Will you like it?</b></div>';
+  if(!p.ready){
+    h+='<p class="pred-unlock">Rate a few titles to unlock predictions. Three rated titles is enough to start \u2014 search for something you\'ve seen and give it a score.</p></div>';
+    return h;
+  }
+  var confLabel={low:'Low',med:'Medium',high:'High'}[p.conf]||p.conf;
+  h+='<div class="pred-score">'+esc(fmtPred(p.pred))+' <span class="muted">'+p.pred+'/10</span> <span class="pred-pill pred-'+p.conf+'">'+esc(confLabel)+' confidence</span></div>';
+  h+='<ul class="pred-reasons">'+p.reasons.map(function(r){return '<li>'+esc(r)+'</li>'}).join('')+'</ul>';
+  h+='<div class="small muted">Estimated from your ratings (genres, directors, cast) blended with the TMDB score. Not a guarantee.</div></div>';
+  return h;
 }
 function hashStr(s){var h=0;for(var i=0;i<s.length;i++)h=(h*31+s.charCodeAt(i))|0;return String(h)}
 var BAD_GENRES=[10767,10763];
@@ -395,8 +542,9 @@ function drawDiscover(){
 
 async function viewSearch(tk){
   setTab('search');
+  var unlock=ratedEntries().length<3?'<div class="notice pred-unlock">Rate a few titles to unlock predictions on search results.</div>':'';
   app.innerHTML='<h1>Search</h1><div class="row"><input id="q" type="search" placeholder="Movie, series or person…" style="flex:1" autocomplete="off" autocapitalize="off" value="'+esc(srch.q)+'"></div>'+
-    segmented('srch',[['all','All'],['movie','Movies'],['tv','Series'],['person','People']],srch.type)+'<div id="sres"></div>';
+    segmented('srch',[['all','All'],['movie','Movies'],['tv','Series'],['person','People']],srch.type)+unlock+'<div id="sres"></div>';
   if(srch.q)drawSearch();else $('#sres').innerHTML='<div class="empty">Type a title, actor or director above.</div>';
 }
 function drawSearch(err){
@@ -424,6 +572,8 @@ async function runSearch(more){
   try{
     var page=more?srch.page+1:1;
     var r=await api('/search/multi',{query:q,page:page,include_adult:'false'});
+    if(seq!==searchSeq)return;
+    try{await ensureGenres()}catch(e){}
     if(seq!==searchSeq)return;
     srch.page=r.page||page;srch.total=Math.min(r.total_pages||1,10);
     var ok=(r.results||[]).filter(function(x){return x.media_type==='movie'||x.media_type==='tv'||x.media_type==='person'});
@@ -495,7 +645,7 @@ function actionsHTML(){
   }
   return h;
 }
-function redrawActions(){var b=$('#actions');if(b)b.innerHTML=actionsHTML()}
+function redrawActions(){var b=$('#actions');if(b)b.innerHTML=actionsHTML();var sl=$('#pred-slot');if(sl&&cur)sl.innerHTML=predPanelHTML(cur.s)}
 async function viewTitle(type,id,tk){
   setTab('');
   app.innerHTML=spinner('Loading title…');
@@ -515,6 +665,7 @@ async function viewTitle(type,id,tk){
     '<div id="actions">'+actionsHTML()+'</div>'+
     (tr?'<p><a class="btn" target="_blank" rel="noopener" href="https://www.youtube.com/watch?v='+encodeURIComponent(tr.key)+'">▶ Watch '+esc(tr.type.toLowerCase())+'</a></p>':'<p class="muted small">No trailer listed on TMDB.</p>')+
     '</div></div></div>';
+  h+='<div id="pred-slot">'+predPanelHTML(s)+'</div>';
   if(d.overview)h+='<h2>Overview</h2><p>'+esc(d.overview)+'</p>';
   var dirs=s.directors;
   if(dirs.length)h+='<p><b>'+(type==='tv'?'Created by':'Directed by')+':</b> '+dirs.map(function(p){return '<a class="chip" href="#/person/'+p.id+'">'+esc(p.name)+'</a>'}).join(' ')+'</p>';
@@ -633,7 +784,7 @@ function doImport(text,mode){
   else Object.keys(incoming).forEach(function(k){if(!lib[k]||(incoming[k].updatedAt>(lib[k].updatedAt||0)))lib[k]=incoming[k]});
   if(Array.isArray(obj.dismissed)&&obj.dismissed.length){if(mode==='replace')dismissed=new Set();obj.dismissed.forEach(function(k){dismissed.add(k)});store.set('cinelog.dismissed',Array.from(dismissed))}
   if(obj.prefs&&typeof obj.prefs==='object'&&mode==='replace'){if(obj.prefs.ratingStyle)prefs.ratingStyle=obj.prefs.ratingStyle;if(obj.prefs.region)prefs.region=obj.prefs.region;savePrefs()}
-  persist();store.del('cinelog.recs');
+  persist();invalidateTaste();
   toast('Imported '+n+' titles ('+mode+')');viewSettings();
 }
 
@@ -674,14 +825,14 @@ app.addEventListener('click',function(ev){
       if(sg==='disc'){discFilter=v;drawDiscover()}
       else if(sg==='srch'){srch.type=v;viewSearch(renderId)}
       break}
-    case 'refreshrecs':store.del('cinelog.recs');apiCache.clear();viewDiscover(renderId,true);break;
+    case 'refreshrecs':invalidateTaste();apiCache.clear();viewDiscover(renderId,true);break;
     case 'dismiss':{var k=el.getAttribute('data-key');dismissed.add(k);store.set('cinelog.dismissed',Array.from(dismissed));drawDiscover();toast('Hidden from recommendations');break}
     case 'qw':quickWatchlist(el.getAttribute('data-type'),el.getAttribute('data-id'),el);break;
     case 'more':runSearch(true);break;
     case 'libtab':libState.tab=el.getAttribute('data-v');viewLibrary();break;
     case 'dwl':if(cur){var e1=lib[cur.s.key];if(e1&&e1.status==='watchlist'){delete lib[cur.s.key];persist()}else upsert(cur.s,{status:'watchlist'});redrawActions()}break;
-    case 'dwatched':if(cur){var e2=lib[cur.s.key];if(!e2||e2.status!=='watched'){upsert(cur.s,{status:'watched',rating:null,watchedDate:today()});store.del('cinelog.recs');toast('Marked as watched – add your rating')}redrawActions()}break;
-    case 'dremove':if(cur){var e3=lib[cur.s.key];if(e3&&(!e3.rating||confirm('Remove “'+e3.title+'” and its rating from your library?'))){delete lib[cur.s.key];persist();store.del('cinelog.recs');redrawActions()}}break;
+    case 'dwatched':if(cur){var e2=lib[cur.s.key];if(!e2||e2.status!=='watched'){upsert(cur.s,{status:'watched',rating:null,watchedDate:today()});invalidateTaste();toast('Marked as watched – add your rating')}redrawActions()}break;
+    case 'dremove':if(cur){var e3=lib[cur.s.key];if(e3&&(!e3.rating||confirm('Remove “'+e3.title+'” and its rating from your library?'))){delete lib[cur.s.key];persist();invalidateTaste();redrawActions()}}break;
     case 'rate':setRating(parseInt(el.getAttribute('data-v')));break;
     case 'bio':{var b=$('#bio');b.classList.toggle('open');el.textContent=b.classList.contains('open')?'Show less':'Read more';break}
     case 'pdept':pstate.dept=el.getAttribute('data-v');pstate.limit=60;drawFilm();break;
@@ -692,7 +843,7 @@ app.addEventListener('click',function(ev){
     case 'export':doExport();break;
     case 'import':{var f=$('#file');f.setAttribute('data-mode',el.getAttribute('data-mode'));f.value='';f.click();break}
     case 'resetdismiss':dismissed=new Set();store.set('cinelog.dismissed',[]);toast('Dismissed recommendations restored');viewSettings();break;
-    case 'wipe':if(confirm('Delete your whole library and ratings from this browser? Export first if unsure.')){lib={};dismissed=new Set();persist();store.del('cinelog.recs');store.set('cinelog.dismissed',[]);toast('All data deleted');viewSettings()}break;
+    case 'wipe':if(confirm('Delete your whole library and ratings from this browser? Export first if unsure.')){lib={};dismissed=new Set();persist();invalidateTaste();store.set('cinelog.dismissed',[]);toast('All data deleted');viewSettings()}break;
   }
 });
 app.addEventListener('change',function(ev){
@@ -709,7 +860,7 @@ app.addEventListener('change',function(ev){
     case 'libtype':libState.type=el.value;viewLibrary();break;
     case 'psort':pstate.sort=el.value;drawFilm();break;
     case 'ptype':pstate.type=el.value;pstate.limit=60;drawFilm();break;
-    case 'pstyle':prefs.ratingStyle=el.value;savePrefs();store.del('cinelog.recs');toast('Rating style updated');break;
+    case 'pstyle':prefs.ratingStyle=el.value;savePrefs();invalidateTaste();toast('Rating style updated');break;
     case 'pregion':prefs.region=el.value;savePrefs();break;
     case 'date':if(cur&&lib[cur.s.key]){lib[cur.s.key].watchedDate=el.value||'';lib[cur.s.key].updatedAt=Date.now();persist()}break;
   }
@@ -723,7 +874,7 @@ app.addEventListener('keydown',function(ev){
 });
 function setRating(v){
   if(!cur)return;var e=lib[cur.s.key];if(!e||e.status!=='watched')return;
-  e.rating=v>=1&&v<=10?v:null;e.updatedAt=Date.now();persist();store.del('cinelog.recs');redrawActions();
+  e.rating=v>=1&&v<=10?v:null;e.updatedAt=Date.now();persist();invalidateTaste();redrawActions();
 }
 async function quickWatchlist(type,id,btn){
   var key=type+':'+id,e=lib[key];
@@ -746,7 +897,7 @@ async function saveKey(force){
       msg.innerHTML='<span style="color:var(--bad)">'+esc(errMsg(e))+'</span> <button class="linkbtn" data-act="savekeyanyway">Save anyway</button>';return;
     }
   }
-  KEY=k;store.set('cinelog.apiKey',KEY);apiCache.clear();store.del('cinelog.recs');
+  KEY=k;store.set('cinelog.apiKey',KEY);apiCache.clear();invalidateTaste();
   toast(force?'Key saved (untested)':'Key works – saved!');
   if(location.hash==='#/discover')route();else location.hash='#/discover';
 }

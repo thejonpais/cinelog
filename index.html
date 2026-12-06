@@ -144,10 +144,12 @@ var store={
 };
 var KEY=String(store.get('cinelog.apiKey','')||'');
 var lib=store.get('cinelog.library',{})||{};
-var prefs=Object.assign({ratingStyle:'stars',region:'US',discSort:'match'},store.get('cinelog.prefs',{})||{});
+var prefs=Object.assign({ratingStyle:'stars',region:'US',discSort:'match',discEra:'any'},store.get('cinelog.prefs',{})||{});
 if(prefs.discSort!=='pop'&&prefs.discSort!=='year')prefs.discSort='match';
+if(prefs.discEra!=='5'&&prefs.discEra!=='10'&&prefs.discEra!=='2000')prefs.discEra='any';
 var dismissed=new Set(store.get('cinelog.dismissed',[])||[]);
 var GENRES=store.get('cinelog.genres',null);
+var GENRE_SRC=store.get('cinelog.genreSrc',null)||{movie:{},tv:{}};
 function persist(){store.set('cinelog.library',lib)}
 function savePrefs(){store.set('cinelog.prefs',prefs)}
 
@@ -198,12 +200,15 @@ function errMsg(e){
   return e.message||'Something went wrong.';
 }
 async function ensureGenres(){
-  if(GENRES&&Object.keys(GENRES).length)return;
+  if(GENRES&&Object.keys(GENRES).length&&GENRE_SRC&&(Object.keys(GENRE_SRC.movie||{}).length||Object.keys(GENRE_SRC.tv||{}).length))return;
   try{
     var r=await Promise.all([api('/genre/movie/list'),api('/genre/tv/list')]);
-    GENRES={};r.forEach(function(x){(x.genres||[]).forEach(function(g){GENRES[g.id]=g.name})});
+    GENRES={};GENRE_SRC={movie:{},tv:{}};
+    (r[0].genres||[]).forEach(function(g){GENRES[g.id]=g.name;GENRE_SRC.movie[g.id]=g.name});
+    (r[1].genres||[]).forEach(function(g){GENRES[g.id]=g.name;GENRE_SRC.tv[g.id]=g.name});
     store.set('cinelog.genres',GENRES);
-  }catch(e){GENRES=GENRES||{}}
+    store.set('cinelog.genreSrc',GENRE_SRC);
+  }catch(e){GENRES=GENRES||{};GENRE_SRC=GENRE_SRC||{movie:{},tv:{}}}
 }
 var GMAP={'Sci-Fi':['Science Fiction'],'Action & Adventure':['Action','Adventure'],'Sci-Fi & Fantasy':['Science Fiction','Fantasy'],'War & Politics':['War','Politics']};
 function normGenres(names){var s=new Set();(names||[]).forEach(function(n){(GMAP[n]||[n]).forEach(function(x){s.add(x)})});return Array.from(s)}
@@ -212,6 +217,55 @@ function normGenres(names){var s=new Set();(names||[]).forEach(function(n){(GMAP
 function toast(msg){var t=$('#toast');t.textContent=msg;t.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(function(){t.classList.remove('show')},2800)}
 function yearOf(s){return s?String(s).slice(0,4):''}
 function today(){var d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
+function currentYear(){return new Date().getFullYear()}
+function recencyBoost(year){
+  var y=parseInt(year,10),now=currentYear();
+  if(!y||y>now)return 0;
+  var age=now-y;
+  if(age<=3)return 0.4*(1-age*0.08);
+  if(age>=18)return 0;
+  return 0.4*(1-age/18);
+}
+function isReleasedTitle(it,raw){
+  var src=raw||it,d=src.release_date||src.first_air_date||'';
+  var y=parseInt((it&&it.year)||yearOf(d),10)||0;
+  if(!y||y>currentYear())return false;
+  if(d.length>=10&&d>today())return false;
+  return true;
+}
+function voteWeight(count){return Math.min(1,Math.log(1+Math.max(0,count||0))/Math.log(1+80))}
+function eraMinYear(){var e=prefs.discEra||'any',now=currentYear();if(e==='5')return now-5;if(e==='10')return now-10;if(e==='2000')return 2000;return null}
+function inEra(it){var min=eraMinYear();if(min==null)return true;var y=parseInt(it.year,10)||0;return y>=min&&y<=currentYear()}
+function seedScore(e){
+  var watchBoost=0,t=e.watchedDate?Date.parse(e.watchedDate):NaN;
+  if(!isNaN(t))watchBoost=Math.max(0,1-(Date.now()-t)/(365.25*864e5*8));
+  else if(e.updatedAt)watchBoost=Math.max(0,1-(Date.now()-e.updatedAt)/(365.25*864e5*8));
+  return (e.rating||0)+recencyBoost(e.year)*5+watchBoost*1.5;
+}
+function recencyAwarePop(c){
+  var y=parseInt(yearOf(c.release_date||c.first_air_date),10)||0;
+  return (c.popularity||0)+recencyBoost(y)*120+(currentYear()-y<=5?40:0);
+}
+function pickPersonCredits(list,n){
+  var now=currentYear();
+  var released=(list||[]).filter(function(c){
+    if(c.media_type!=='movie'&&c.media_type!=='tv')return false;
+    return isReleasedTitle({year:yearOf(c.release_date||c.first_air_date)},c);
+  });
+  var ranked=released.slice().sort(function(a,b){return recencyAwarePop(b)-recencyAwarePop(a)});
+  var picked=[],seen={};
+  function take(c){var k=(c.media_type||'')+':'+c.id;if(seen[k])return;seen[k]=1;picked.push(c)}
+  ranked.slice(0,n).forEach(take);
+  released.filter(function(c){return now-(parseInt(yearOf(c.release_date||c.first_air_date),10)||0)<=5})
+    .sort(function(a,b){return recencyAwarePop(b)-recencyAwarePop(a)})
+    .slice(0,4).forEach(take);
+  return picked;
+}
+function genreIdsFor(names,kind){
+  var want=new Set(normGenres(names||[])),src=(GENRE_SRC&&GENRE_SRC[kind]&&Object.keys(GENRE_SRC[kind]).length)?GENRE_SRC[kind]:(GENRES||{}),ids=[];
+  Object.keys(src).forEach(function(id){if(normGenres([src[id]]).some(function(n){return want.has(n)}))ids.push(+id)});
+  return ids;
+}
 function fmtRating(r){return prefs.ratingStyle==='stars'?'★ '+(r/2):r+'/10'}
 function shortRating(r){return prefs.ratingStyle==='stars'?'★'+(r/2):String(r)}
 function normItem(r,type){
@@ -419,7 +473,7 @@ var BAD_GENRES=[10767,10763];
 function discoverThreshold(){var m=getTaste();if(!m||m.n<3)return null;return Math.max(6,Math.round(m.mu*10)/10)}
 function predScore(it){var p=predict(it,{deep:false});return p.ready?p.pred:null}
 function isLowMatch(it){var t=discoverThreshold(),p=predScore(it);return t!=null&&p!=null&&p<t}
-function discoverEligible(it,type){var e=lib[it.key];if(e&&e.status==='watched')return false;if(dismissed.has(it.key))return false;if(type&&type!=='all'&&it.type!==type)return false;return true}
+function discoverEligible(it,type){var e=lib[it.key];if(e&&e.status==='watched')return false;if(dismissed.has(it.key))return false;if(type&&type!=='all'&&it.type!==type)return false;if(!inEra(it))return false;return true}
 function countGoodItems(items,type){return (items||[]).filter(function(it){return discoverEligible(it,type)&&!isLowMatch(it)}).length}
 function mergeByKey(old,extra){var map=new Map();(old||[]).forEach(function(it){if(it&&it.key)map.set(it.key,it)});(extra||[]).forEach(function(it){if(!it||!it.key)return;var prev=map.get(it.key);if(!prev||(it.score||0)>(prev.score||0))map.set(it.key,it)});return Array.from(map.values())}
 function sortDiscoverList(list){
@@ -428,7 +482,8 @@ function sortDiscoverList(list){
     if(mode==='pop')return (b.pop||0)-(a.pop||0)||(b.vote||0)-(a.vote||0)||(a.title||'').localeCompare(b.title||'');
     if(mode==='year')return (parseInt(b.year,10)||0)-(parseInt(a.year,10)||0)||(b.vote||0)-(a.vote||0);
     var sa=predScore(a),sb=predScore(b);
-    if(sa==null)sa=-1;if(sb==null)sb=-1;
+    if(sa==null)sa=-1;else sa+=recencyBoost(a.year)*0.6;
+    if(sb==null)sb=-1;else sb+=recencyBoost(b.year)*0.6;
     return sb-sa||(b.score||0)-(a.score||0)||(b.vote||0)-(a.vote||0);
   });
   return list;
@@ -443,18 +498,21 @@ async function computeRecs(force,opts){
   var minGood=opts.minGood==null?20:opts.minGood;
   var filterType=opts.filterType||'all';
   var rated=ratedEntries();
-  var sig=hashStr(rated.map(function(e){return e.key+':'+e.rating}).sort().join('|')+'|'+prefs.ratingStyle+'|vdisc1');
+  var sig=hashStr(rated.map(function(e){return e.key+':'+e.rating}).sort().join('|')+'|'+prefs.ratingStyle+'|vdisc2');
   var cache=store.get('cinelog.recs',null);
   var cands=new Map(),penalty={},hasMore=false,page=0,failures=0,authErr=null,arr=[];
   await ensureGenres();
   var profile=buildProfile();
-  var seeds=rated.filter(function(e){return e.rating>=7}).sort(function(x,y){return y.rating-x.rating||y.updatedAt-x.updatedAt}).slice(0,8);
+  var seeds=rated.filter(function(e){return e.rating>=7}).sort(function(x,y){return seedScore(y)-seedScore(x)||y.rating-x.rating}).slice(0,8);
   var lows=rated.filter(function(e){return e.rating<=4}).sort(function(x,y){return x.rating-y.rating}).slice(0,3);
   var dirs=profile.directors.filter(function(p){return p.sum>=0.3}).slice(0,3);
   var acts=profile.actors.filter(function(p){return p.sum>=0.7}).slice(0,4);
   var seedList=seeds.map(function(s){return {key:s.key,type:s.type,id:s.id,title:s.title,rating:s.rating}});
   function add(it,w,text){
-    if(!it||!it.id||!it.poster||it.count<30)return;
+    if(!it||!it.id||!it.poster)return;
+    if(!isReleasedTitle(it))return;
+    var age=currentYear()-(parseInt(it.year,10)||0),minC=age<=5?15:30;
+    if((it.count||0)<minC)return;
     if((it.genre_ids||[]).some(function(x){return BAD_GENRES.indexOf(x)>=0}))return;
     var c=cands.get(it.key);
     if(!c){c=Object.assign({},it,{raw:0,reasons:[]});cands.set(it.key,c)}
@@ -463,7 +521,7 @@ async function computeRecs(force,opts){
   function ingestRec(j,r,pg){
     if(!r)return;
     if((r.total_pages||1)>pg)hasMore=true;
-    var s=(j.s.rating-5)/5,w=j.kind==='rec'?s:s*0.6;
+    var s=(j.s.rating-5)/5,w=(j.kind==='rec'?s:s*0.6)*(1+recencyBoost(j.s.year)*0.4);
     var base=(pg-1)*20;
     (r.results||[]).forEach(function(x,idx){
       add(normItem(x,j.s.type),w*(1-(idx+base)*0.015),j.kind==='rec'?'Because you rated '+j.s.title+' '+fmtRating(j.s.rating):'Similar to '+j.s.title+' ('+fmtRating(j.s.rating)+')');
@@ -482,7 +540,8 @@ async function computeRecs(force,opts){
         var good=gn.filter(function(n){return gaff[n]>0.25}).sort(function(x,y){return gaff[y]-gaff[x]}).slice(0,2);
         if(good.length&&mean>0)reasons.push({w:mean*0.8,t:'Matches your taste for '+good.join(' & ')});
       }
-      score+=(c.vote/10)*Math.min(1,(c.count||0)/300)*0.4;
+      score+=(c.vote/10)*voteWeight(c.count)*0.35;
+      score+=recencyBoost(c.year);
       score-=penalty[c.key]||0;
       reasons.sort(function(x,y){return y.w-x.w});
       var seen={},rs=[];reasons.forEach(function(r){if(seen[r.t])return;var m=/^Similar to (.*) \(.*\)$/.exec(r.t);if(m&&reasons.some(function(o){return o.t.indexOf('Because you rated '+m[1]+' ')===0}))return;seen[r.t]=1;rs.push(r.t)});
@@ -504,8 +563,21 @@ async function computeRecs(force,opts){
     lows.forEach(function(s){jobs.push({kind:'low',s:s,path:'/'+s.type+'/'+s.id+'/recommendations'})});
     dirs.forEach(function(p){jobs.push({kind:'dir',p:p,path:'/person/'+p.id+'/combined_credits'})});
     acts.forEach(function(p){jobs.push({kind:'act',p:p,path:'/person/'+p.id+'/combined_credits'})});
+    var topNames=(profile.genres||[]).filter(function(g){return g.aff>0.1||g.n>=2}).slice(0,4).map(function(g){return g.name});
+    if(!topNames.length)topNames=(profile.genres||[]).slice(0,3).map(function(g){return g.name});
+    var sinceDate=(function(){var d=new Date();d.setFullYear(d.getFullYear()-3);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')})();
+    function discParams(kind){
+      var ids=genreIdsFor(topNames,kind),q={sort_by:'popularity.desc','vote_count.gte':100,include_adult:'false'};
+      if(kind==='movie')q['primary_release_date.gte']=sinceDate;else q['first_air_date.gte']=sinceDate;
+      if(ids.length)q.with_genres=ids.join('|');
+      return q;
+    }
+    if(topNames.length){
+      jobs.push({kind:'newdisc',path:'/discover/movie',params:discParams('movie')});
+      jobs.push({kind:'newdisc',path:'/discover/tv',params:discParams('tv')});
+    }
     var results=await pmap(jobs,async function(j){
-      try{return await api(j.path,j.page?{page:j.page}:{})}catch(e){failures++;if(e.kind==='auth'||e.kind==='network')authErr=e;throw e}
+      try{return await api(j.path,j.params||(j.page?{page:j.page}:{}))}catch(e){failures++;if(e.kind==='auth'||e.kind==='network')authErr=e;throw e}
     },6);
     if(jobs.length&&failures===jobs.length&&authErr)throw authErr;
     jobs.forEach(function(j,i){
@@ -514,16 +586,21 @@ async function computeRecs(force,opts){
       else if(j.kind==='low'){(r.results||[]).slice(0,20).forEach(function(x){var k=j.s.type+':'+x.id;penalty[k]=(penalty[k]||0)+(5-j.s.rating)/5*0.8})}
       else if(j.kind==='dir'){
         var pw=Math.max(-1,Math.min(1,(j.p.avg-5.5)/4.5));
-        (r.crew||[]).filter(function(c){return (c.job==='Director'&&(c.media_type==='movie'||c.media_type==='tv'))||(c.job==='Creator'&&c.media_type==='tv')})
-          .sort(function(x,y){return (y.vote_count||0)-(x.vote_count||0)}).slice(0,15).forEach(function(x){
-            add(normItem(x),1.2*pw,(x.media_type==='tv'?'Created by ':'Directed by ')+j.p.name+' – you rated their work avg '+(prefs.ratingStyle==='stars'?'★ '+(j.p.avg/2).toFixed(1):j.p.avg.toFixed(1)+'/10'));
-          });
+        var dcredits=(r.crew||[]).filter(function(c){return (c.job==='Director'&&(c.media_type==='movie'||c.media_type==='tv'))||(c.job==='Creator'&&c.media_type==='tv')});
+        pickPersonCredits(dcredits,12).forEach(function(x){
+          add(normItem(x),1.2*pw,(x.media_type==='tv'?'Created by ':'Directed by ')+j.p.name+' – you rated their work avg '+(prefs.ratingStyle==='stars'?'★ '+(j.p.avg/2).toFixed(1):j.p.avg.toFixed(1)+'/10'));
+        });
       }else if(j.kind==='act'){
         var aw=Math.max(-1,Math.min(1,(j.p.avg-5.5)/4.5));
-        (r.cast||[]).filter(function(c){return (c.media_type==='movie'||c.media_type==='tv')&&(c.order==null||c.order<=4)})
-          .sort(function(x,y){return (y.vote_count||0)-(x.vote_count||0)}).slice(0,15).forEach(function(x){
-            add(normItem(x),0.6*aw,'Stars '+j.p.name+' – you rated their titles avg '+(prefs.ratingStyle==='stars'?'★ '+(j.p.avg/2).toFixed(1):j.p.avg.toFixed(1)+'/10'));
-          });
+        var acredits=(r.cast||[]).filter(function(c){return (c.media_type==='movie'||c.media_type==='tv')&&(c.order==null||c.order<=4)});
+        pickPersonCredits(acredits,12).forEach(function(x){
+          add(normItem(x),0.6*aw,'Stars '+j.p.name+' – you rated their titles avg '+(prefs.ratingStyle==='stars'?'★ '+(j.p.avg/2).toFixed(1):j.p.avg.toFixed(1)+'/10'));
+        });
+      }else if(j.kind==='newdisc'){
+        var typ=j.path.indexOf('/tv')>=0?'tv':'movie';
+        (r.results||[]).forEach(function(x,idx){
+          add(normItem(x,typ),0.6*(1-idx*0.02),'Popular '+(typ==='tv'?'series':'movies')+' from the last 3 years');
+        });
       }
     });
     arr=finalize().slice(0,250);
@@ -593,6 +670,9 @@ function drawDiscover(){
   h+='<select data-act="discsort" data-disc-sort="1" aria-label="Sort recommendations">';
   [['match','Best match'],['pop','Popularity'],['year','Newest']].forEach(function(o){h+='<option value="'+o[0]+'"'+((prefs.discSort||'match')===o[0]?' selected':'')+'>Sort: '+o[1]+'</option>'});
   h+='</select>';
+  h+='<select data-act="discera" data-disc-era="1" aria-label="Filter by era">';
+  [['any','Era: Any'],['5','Era: Last 5 years'],['10','Era: Last 10 years'],['2000','Era: Since 2000']].forEach(function(o){h+='<option value="'+o[0]+'"'+((prefs.discEra||'any')===o[0]?' selected':'')+'>'+o[1]+'</option>'});
+  h+='</select>';
   if(thresh!=null&&(lowCount>0||discShowLow)){
     h+='<button class="btn'+(discShowLow?' on':'')+'" data-act="disclow" data-disc-low="1">'+(discShowLow?'Hide lower matches':'Show lower matches')+' ('+lowCount+')</button>';
   }
@@ -607,7 +687,7 @@ function drawDiscover(){
     if(parts.length)h+='<div class="panel small"><div class="muted" style="margin-bottom:4px">Your taste so far (from '+D.nrated+' rated)</div>'+parts.join('<br>')+'</div>';
     if(D.partial)h+='<div class="muted small">Some TMDB requests failed, so these picks may be incomplete. Try Refresh.</div>';
   }
-  if(!list.length)h+='<div class="empty">'+(lowCount?'No strong matches for this filter. Try <button class="linkbtn" data-act="disclow">Show lower matches</button> or Refresh.':'Nothing to show for this filter. Try another filter or Refresh.')+'</div>';
+  if(!list.length)h+='<div class="empty">'+(lowCount?'No strong matches for this filter. Try <button class="linkbtn" data-act="disclow">Show lower matches</button> or a wider era.':(eraMinYear()!=null?'No titles in this era. Try a wider era or Refresh.':'Nothing to show for this filter. Try another filter or Refresh.'))+'</div>';
   else h+='<div class="grid" data-disc-grid="1">'+list.map(function(it){return card(it,{why:it.reasons,dismiss:!D.cold})}).join('')+'</div>';
   app.innerHTML=h;
 }
@@ -880,7 +960,7 @@ function doImport(text,mode){
   if(mode==='replace'){lib=incoming}
   else Object.keys(incoming).forEach(function(k){if(!lib[k]||(incoming[k].updatedAt>(lib[k].updatedAt||0)))lib[k]=incoming[k]});
   if(Array.isArray(obj.dismissed)&&obj.dismissed.length){if(mode==='replace')dismissed=new Set();obj.dismissed.forEach(function(k){dismissed.add(k)});store.set('cinelog.dismissed',Array.from(dismissed))}
-  if(obj.prefs&&typeof obj.prefs==='object'&&mode==='replace'){if(obj.prefs.ratingStyle)prefs.ratingStyle=obj.prefs.ratingStyle;if(obj.prefs.region)prefs.region=obj.prefs.region;savePrefs()}
+  if(obj.prefs&&typeof obj.prefs==='object'&&mode==='replace'){if(obj.prefs.ratingStyle)prefs.ratingStyle=obj.prefs.ratingStyle;if(obj.prefs.region)prefs.region=obj.prefs.region;if(obj.prefs.discSort)prefs.discSort=obj.prefs.discSort;if(obj.prefs.discEra)prefs.discEra=obj.prefs.discEra;savePrefs()}
   persist();invalidateTaste();
   toast('Imported '+n+' titles ('+mode+')');viewSettings();
 }
@@ -960,6 +1040,7 @@ app.addEventListener('change',function(ev){
     case 'ptype':pstate.type=el.value;pstate.limit=60;drawFilm();break;
     case 'pstyle':prefs.ratingStyle=el.value;savePrefs();invalidateTaste();toast('Rating style updated');break;
     case 'discsort':prefs.discSort=(el.value==='pop'||el.value==='year')?el.value:'match';savePrefs();drawDiscover();break;
+    case 'discera':prefs.discEra=(el.value==='5'||el.value==='10'||el.value==='2000')?el.value:'any';savePrefs();drawDiscover();expandDiscover();break;
     case 'pregion':prefs.region=el.value;savePrefs();break;
     case 'date':if(cur&&lib[cur.s.key]){lib[cur.s.key].watchedDate=el.value||'';lib[cur.s.key].updatedAt=Date.now();persist()}break;
   }

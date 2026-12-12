@@ -66,6 +66,32 @@ input:focus,select:focus{outline:2px solid var(--ac);border-color:transparent}
 .pred-reasons{margin:8px 0 6px;padding-left:18px}
 .pred-reasons li{margin:4px 0}
 .pred-unlock{margin:8px 0 0}
+
+.lib-chips{position:sticky}
+.prow{display:flex;gap:12px;align-items:center;padding:9px 10px;border-radius:12px;background:var(--bg2);border:1px solid var(--line);margin:7px 0;min-width:0}
+.prow:hover{border-color:var(--ac2)}
+.pav{flex:0 0 48px;width:48px;height:48px;border-radius:50%;overflow:hidden;background:var(--bg3);border:1px solid var(--line);display:flex;align-items:center;justify-content:center;font-weight:700;color:var(--ac2);position:relative}
+.pav img{width:100%;height:100%;object-fit:cover;display:block}
+.pav .ini{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
+.pinfo{flex:1;min-width:0}
+.pinfo .nm{font-weight:600;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pstats{display:flex;gap:8px;flex-wrap:wrap;font-size:12.5px;color:var(--mu);margin-top:2px}
+.pstats b{color:var(--tx);font-weight:600}
+.pscore{flex:0 0 auto;text-align:right;font-weight:800;color:var(--gold);font-size:15px}
+.pscore i{display:block;font-style:normal;font-size:10px;color:var(--mu);font-weight:600;text-transform:uppercase;letter-spacing:.4px}
+.prank{flex:0 0 22px;color:var(--mu);font-weight:700;font-size:13px;text-align:right}
+.pov{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin:8px 0 4px}
+.pov .box{background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:10px 12px;min-width:0}
+.pov .box h3{margin:0 0 6px;font-size:13px;color:var(--ac2);text-transform:uppercase;letter-spacing:.5px}
+.pov .box div{font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:3px 0}
+.pov .box a{display:block}
+.ptools{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+.ptools input{flex:1;min-width:140px}
+.wrow{display:flex;gap:12px;align-items:center;padding:8px;border-radius:12px;background:var(--bg2);border:1px solid var(--line);margin:7px 0}
+.wrow .wp{flex:0 0 46px;width:46px;aspect-ratio:2/3;border-radius:6px;overflow:hidden;background:var(--bg3)}
+.wrow .wp img{width:100%;height:100%;object-fit:cover;display:block}
+.wrow .wt{flex:1;min-width:0}
+.wrow .wr{color:var(--gold);font-weight:700;white-space:nowrap}
 .disc-tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:4px 0 10px}
 .disc-tools select{flex:0 1 auto}
 .disc-note{margin:0 0 10px}
@@ -150,6 +176,8 @@ if(prefs.discEra!=='5'&&prefs.discEra!=='10'&&prefs.discEra!=='2000')prefs.discE
 var dismissed=new Set(store.get('cinelog.dismissed',[])||[]);
 var GENRES=store.get('cinelog.genres',null);
 var GENRE_SRC=store.get('cinelog.genreSrc',null)||{movie:{},tv:{}};
+var credits=(function(){var c=store.get('cinelog.credits',{});return (c&&typeof c==='object'&&!Array.isArray(c))?c:{}})();
+function persistCredits(){store.set('cinelog.credits',credits)}
 function persist(){store.set('cinelog.library',lib)}
 function savePrefs(){store.set('cinelog.prefs',prefs)}
 
@@ -284,7 +312,92 @@ function snapOf(d,type){
     keywords:kw.slice(0,12).map(function(k){return {id:k.id,name:k.name}})};
 }
 async function getDetails(type,id){
-  return api('/'+type+'/'+id,{append_to_response:'credits,videos,watch/providers,recommendations,similar,keywords',include_video_language:'en,null'});
+  return api('/'+type+'/'+id,{append_to_response:'credits,videos,watch/providers,recommendations,similar,keywords'+(type==='tv'?',aggregate_credits':''),include_video_language:'en,null'});
+}
+/* ---------- cast & crew credits (Top People) ---------- */
+var CREDITS_V=2;
+var OTHER_CREW_JOBS=['Director of Photography','Cinematographer','Original Music Composer','Music','Editor','Production Design','Art Direction','Costume Design'];
+function plite(p,extra){var o={id:p.id,name:p.name||'',profile:p.profile_path||p.profile||null};if(extra)Object.keys(extra).forEach(function(k){if(extra[k]!=null&&extra[k]!=='')o[k]=extra[k]});return o}
+function extractCredits(d,type){
+  var agg=type==='tv'&&d.aggregate_credits?d.aggregate_credits:null;
+  var cr=d.credits||{};
+  var castSrc=(agg&&agg.cast&&agg.cast.length)?agg.cast:(cr.cast||[]);
+  var cast=castSrc.slice().sort(function(a,b){return (a.order==null?999:a.order)-(b.order==null?999:b.order)}).slice(0,15).map(function(p,i){
+    var ch=p.character||(p.roles&&p.roles[0]&&p.roles[0].character)||'';
+    return plite(p,{character:ch,order:p.order==null?i:p.order});
+  });
+  var crew=[];
+  var crewSrc=(agg&&agg.crew&&agg.crew.length)?agg.crew:(cr.crew||[]);
+  crewSrc.forEach(function(p){
+    if(p.jobs&&p.jobs.length)p.jobs.forEach(function(j){crew.push({id:p.id,name:p.name,profile_path:p.profile_path,job:j.job,department:p.department})});
+    else crew.push(p);
+  });
+  function byJobs(jobs,limit){
+    var out=[],seen={};
+    jobs.forEach(function(job){crew.forEach(function(c){if(c.job!==job||seen[c.id])return;seen[c.id]=1;out.push(plite(c,{job:job}))})});
+    return out.slice(0,limit);
+  }
+  var dirs;
+  if(type==='tv'){
+    dirs=(d.created_by||[]).map(function(p){return plite(p,{job:'Creator'})});
+    if(!dirs.length)dirs=byJobs(['Director','Series Director'],6);
+  }else dirs=byJobs(['Director'],6);
+  var dseen={};dirs=dirs.filter(function(p){if(!p.id||dseen[p.id])return false;dseen[p.id]=1;return true});
+  var producers=byJobs(['Producer','Executive Producer'],12);
+  var writers=byJobs(['Writer','Screenplay','Story','Teleplay','Novel','Series Writer'],10);
+  if(type==='tv')(d.created_by||[]).forEach(function(p){if(!writers.some(function(w){return w.id===p.id}))writers.push(plite(p,{job:'Creator'}))});
+  var other=[],oseen={};
+  OTHER_CREW_JOBS.forEach(function(job){crew.forEach(function(c){var k=c.id+'|'+job;if(c.job!==job||oseen[k])return;oseen[k]=1;other.push(plite(c,{job:job,department:c.department||''}))})});
+  return {v:CREDITS_V,type:type,id:d.id,t:Date.now(),cast:cast,directors:dirs,producers:producers,writers:writers,crew:other.slice(0,16)};
+}
+function saveCredits(d,type){
+  if(!d||!d.id)return null;
+  var key=type+':'+d.id;
+  try{credits[key]=extractCredits(d,type);persistCredits()}catch(e){}
+  return credits[key];
+}
+function creditsFor(e){
+  var c=e&&credits[e.key];
+  if(c&&c.v>=CREDITS_V)return {full:true,cast:c.cast||[],directors:c.directors||e.directors||[],producers:c.producers||[],writers:c.writers||[],crew:c.crew||[]};
+  return {full:false,cast:Array.isArray(e.cast)?e.cast:[],directors:Array.isArray(e.directors)?e.directors:[],producers:[],writers:[],crew:[]};
+}
+function needsCredits(e){var c=credits[e.key];return !(c&&c.v>=CREDITS_V)}
+function missingCreditsList(){return Object.keys(lib).map(function(k){return lib[k]}).filter(function(e){return e&&e.status==='watched'&&needsCredits(e)})}
+var bfState={running:false,done:0,total:0,failed:0,autoTried:false};
+async function backfillCredits(manual){
+  if(bfState.running)return;
+  if(!KEY){if(manual)toast('Add your TMDB key in Settings to sync credits.');return}
+  var todo=missingCreditsList();
+  if(!todo.length){if(manual)toast('Credits are up to date.');return}
+  bfState={running:true,done:0,total:todo.length,failed:0,autoTried:true};
+  updateBackfillUI();
+  var authFail=null;
+  await pmap(todo,async function(e){
+    if(authFail)return;
+    try{
+      var d=await api('/'+e.type+'/'+e.id,{append_to_response:'credits'+(e.type==='tv'?',aggregate_credits':'')});
+      // Only credit data is written; ratings, dates, notes and library fields are untouched.
+      if(lib[e.key]){credits[e.key]=extractCredits(d,e.type)}
+    }catch(err){bfState.failed++;if(err&&(err.kind==='auth'))authFail=err}
+    bfState.done++;
+    if(bfState.done%5===0)persistCredits();
+    updateBackfillUI();
+  },3);
+  persistCredits();
+  bfState.running=false;
+  if(authFail){if(manual)toast('TMDB rejected your key – check Settings.')}
+  else if(manual)toast(bfState.failed?('Synced '+(bfState.done-bfState.failed)+' titles, '+bfState.failed+' failed'):('Synced credits for '+bfState.done+' title'+(bfState.done===1?'':'s')));
+  var hh=location.hash.replace(/^#\/?/,'');if(hh==='people'||(hh==='library'&&libState.tab==='people'))viewLibrary()
+}
+function updateBackfillUI(){
+  var el=document.getElementById('bfstatus');if(!el)return;
+  el.textContent=bfState.running?('Syncing credits… '+bfState.done+'/'+bfState.total):'';
+}
+function scheduleAutoBackfill(){
+  if(bfState.autoTried||!KEY)return;
+  bfState.autoTried=true;
+  if(!missingCreditsList().length)return;
+  setTimeout(function(){backfillCredits(false)},2500);
 }
 function upsert(s,patch){
   var now=Date.now(),old=lib[s.key];
@@ -622,6 +735,158 @@ async function computeRecs(force,opts){
   return out;
 }
 
+
+/* ---------- Top People dashboard ---------- */
+var peopleState={role:'overview',sort:'affinity',q:''};
+var PEOPLE_ROLES=[['overview','Overview'],['actors','Actors'],['directors','Directors'],['producers','Producers'],['writers','Writers / Creators'],['crew','All Crew']];
+function watchedList(){return Object.keys(lib).map(function(k){return lib[k]}).filter(function(e){return e&&e.status==='watched'})}
+function peopleForRole(role){
+  var map={};
+  watchedList().forEach(function(e){
+    var c=creditsFor(e),list=[];
+    if(role==='actors')list=c.cast;
+    else if(role==='directors')list=c.directors;
+    else if(role==='producers')list=c.producers;
+    else if(role==='writers')list=c.writers;
+    else if(role==='crew')list=(c.crew||[]).concat(c.producers||[],c.writers||[],e.type==='movie'?(c.directors||[]):[]);
+    var seen={};
+    (list||[]).forEach(function(p){
+      if(!p||!p.id||seen[p.id])return;seen[p.id]=1;
+      var o=map[p.id]||(map[p.id]={id:p.id,name:p.name||'',profile:null,titles:[],jobs:{}});
+      if(!o.profile&&(p.profile||p.profile_path))o.profile=p.profile||p.profile_path;
+      if(!o.name&&p.name)o.name=p.name;
+      if(p.job)o.jobs[p.job]=1;
+      o.titles.push(e);
+    });
+  });
+  var rated=ratedEntries(),mean=rated.length?rated.reduce(function(a,e){return a+e.rating},0)/rated.length:7;
+  return Object.keys(map).map(function(id){
+    var o=map[id],r=o.titles.filter(function(e){return e.rating});
+    o.count=o.titles.length;o.ratedCount=r.length;
+    o.avg=r.length?r.reduce(function(a,e){return a+e.rating},0)/r.length:null;
+    var m=2,bayes=((o.avg==null?mean:o.avg)*r.length+mean*m)/(r.length+m);
+    o.affinity=Math.round(bayes*(1+Math.log(o.count)/Math.LN2)*10)/10;
+    o.bayes=bayes;
+    return o;
+  });
+}
+function sortPeople(list){
+  var S=peopleState.sort;
+  list.sort(function(a,b){
+    if(S==='count')return b.count-a.count||(b.avg||0)-(a.avg||0)||a.name.localeCompare(b.name);
+    if(S==='rating')return (b.bayes||0)-(a.bayes||0)||b.count-a.count||a.name.localeCompare(b.name);
+    return b.affinity-a.affinity||b.count-a.count||a.name.localeCompare(b.name);
+  });
+  return list;
+}
+function initials(n){return String(n||'?').trim().split(/\s+/).slice(0,2).map(function(w){return w.charAt(0).toUpperCase()}).join('')||'?'}
+function avatarHTML(p){
+  return '<span class="pav"><span class="ini">'+esc(initials(p.name))+'</span>'+(p.profile?'<img loading="lazy" alt="" src="'+IMG+'w185'+esc(p.profile)+'" onerror="this.remove()">':'')+'</span>';
+}
+function fmtAvg(a){if(a==null)return '–';return prefs.ratingStyle==='stars'?'★ '+(a/2).toFixed(1):a.toFixed(1)+'/10'}
+function personRowHTML(p,rank){
+  var scoreLabel={count:'watched',rating:'avg',affinity:'affinity'}[peopleState.sort]||'affinity';
+  var scoreVal=peopleState.sort==='count'?String(p.count):peopleState.sort==='rating'?fmtAvg(p.avg):String(p.affinity);
+  var jobs=Object.keys(p.jobs||{}).slice(0,3).join(', ');
+  return '<a class="prow" href="#/people/'+p.id+'" data-person="'+p.id+'"><span class="prank">'+(rank||'')+'</span>'+avatarHTML(p)+
+    '<span class="pinfo"><span class="nm">'+esc(p.name)+'</span><span class="pstats"><span><b>'+p.count+'</b> watched</span><span>avg <b>'+esc(fmtAvg(p.avg))+'</b></span>'+(jobs?'<span>'+esc(jobs)+'</span>':'')+'</span></span>'+
+    '<span class="pscore">'+esc(scoreVal)+'<i>'+scoreLabel+'</i></span></a>';
+}
+function renderPeople(root){
+  var host=document.createElement('div');host.id='people';root.appendChild(host);
+  var watched=watchedList(),missing=missingCreditsList().length;
+  var h='';
+  if(!watched.length){host.innerHTML='<div class="empty">Mark some titles as watched and your top actors, directors, producers and writers will show up here.</div>';return}
+  h+='<div class="chips">'+PEOPLE_ROLES.map(function(r){return '<button class="chip'+(peopleState.role===r[0]?' on':'')+'" data-act="prole" data-v="'+r[0]+'">'+r[1]+'</button>'}).join('')+'</div>';
+  h+='<div class="ptools"><select data-act="psortpeople" aria-label="Sort people">'+[['affinity','Sort: Top Affinity'],['count','Sort: Most Watched'],['rating','Sort: Highest Rated']].map(function(o){return '<option value="'+o[0]+'"'+(peopleState.sort===o[0]?' selected':'')+'>'+o[1]+'</option>'}).join('')+'</select>'+
+     '<input id="pq" type="search" placeholder="Filter by name…" autocomplete="off" value="'+esc(peopleState.q)+'"></div>';
+  if(missing){
+    h+='<div class="panel small" id="bfpanel"><div class="row"><span>Credits for <b>'+missing+'</b> watched title'+(missing===1?' are':'s are')+' incomplete (older entries saved only cast and directors). Sync to add producers, writers, more cast and photos.</span><span class="spacer"></span>'+
+       (KEY?'<button class="btn" data-act="backfill">⟳ Sync credits</button>':'<a class="btn" href="#/settings">Add TMDB key to sync</a>')+'</div><div class="muted" id="bfstatus">'+(bfState.running?'Syncing credits… '+bfState.done+'/'+bfState.total:'')+'</div></div>';
+  }
+  h+='<div id="peoplebody"></div>';
+  host.innerHTML=h;drawPeople();
+}
+function drawPeople(keepFocus){
+  var body=document.getElementById('peoplebody');if(!body)return;
+  $$('[data-act=prole]').forEach(function(b){b.classList.toggle('on',b.getAttribute('data-v')===peopleState.role)});
+  var q=peopleState.q.trim().toLowerCase();
+  function filt(list){return q?list.filter(function(p){return (p.name||'').toLowerCase().indexOf(q)>=0}):list}
+  var h='';
+  if(peopleState.role==='overview'){
+    var roles=[['actors','Actors'],['directors','Directors'],['producers','Producers'],['writers','Writers / Creators'],['crew','All Crew']];
+    h+='<div class="pov">'+roles.map(function(r){
+      var list=sortPeople(filt(peopleForRole(r[0]))).slice(0,r[0]==='crew'?3:5);
+      return '<div class="box" data-overview="'+r[0]+'"><h3>'+r[1]+'</h3>'+(list.length?list.map(function(p,i){return '<a href="#/people/'+p.id+'">'+(i+1)+'. '+esc(p.name)+' <span class="muted">· '+p.count+'</span></a>'}).join(''):'<div class="muted">No data yet</div>')+'</div>';
+    }).join('')+'</div>';
+    h+='<div class="muted small">Ranked by '+({affinity:'top affinity (titles watched + your ratings)',count:'most watched',rating:'highest rated'}[peopleState.sort])+'. Tap a role above for the full list.</div>';
+  }else{
+    var list=sortPeople(filt(peopleForRole(peopleState.role)));
+    var label=(PEOPLE_ROLES.filter(function(r){return r[0]===peopleState.role})[0]||['',''])[1];
+    h+='<h2 style="margin-top:6px">'+esc(label)+' <span class="muted small">'+list.length+'</span></h2>';
+    h+=list.length?list.slice(0,100).map(function(p,i){return personRowHTML(p,i+1)}).join(''):'<div class="empty">'+(q?'No names match “'+esc(peopleState.q)+'”.':'No '+esc(label.toLowerCase())+' found in your watched titles yet.')+'</div>';
+    if(list.length>100)h+='<div class="muted small center">Showing top 100.</div>';
+  }
+  body.innerHTML=h;
+}
+function personRolesIn(e,id){
+  var c=creditsFor(e),roles=[];
+  if((c.cast||[]).some(function(p){return p.id===id}))roles.push('Actor');
+  (c.directors||[]).forEach(function(p){if(p.id===id)roles.push(e.type==='tv'?(p.job==='Director'?p.job:'Creator'):'Director')});
+  (c.producers||[]).forEach(function(p){if(p.id===id)roles.push(p.job||'Producer')});
+  (c.writers||[]).forEach(function(p){if(p.id===id&&roles.indexOf(p.job||'Writer')<0)roles.push(p.job||'Writer')});
+  (c.crew||[]).forEach(function(p){if(p.id===id)roles.push(p.job)});
+  return roles.filter(function(r,i,a){return a.indexOf(r)===i});
+}
+function findPerson(id){
+  var found=null;
+  ['actors','directors','producers','writers','crew'].some(function(role){
+    var p=peopleForRole(role).filter(function(x){return x.id===id})[0];
+    if(p){if(!found)found=Object.assign({},p,{titles:[]});found.profile=found.profile||p.profile;}
+    return false;
+  });
+  if(!found)return null;
+  var titles=watchedList().filter(function(e){return personRolesIn(e,id).length});
+  found.titles=titles;found.count=titles.length;
+  var r=titles.filter(function(e){return e.rating});found.avg=r.length?r.reduce(function(a,e){return a+e.rating},0)/r.length:null;
+  return found;
+}
+function viewPeoplePerson(idStr){
+  var id=parseInt(idStr,10),p=findPerson(id);
+  var h='<div class="row"><a class="btn" href="#/people">‹ Top People</a></div>';
+  if(!p){app.innerHTML=h+'<div class="empty">This person isn\'t in your watched titles (credits may still be syncing).</div>';return}
+  var titles=p.titles.slice().sort(function(a,b){return (b.rating||0)-(a.rating||0)||String(b.year||'').localeCompare(String(a.year||''))});
+  h+='<div class="hero" style="margin-top:10px"><div class="in" style="align-items:center"><div style="flex:0 0 auto"><span class="pav" style="width:96px;height:96px;flex-basis:96px;font-size:28px"><span class="ini">'+esc(initials(p.name))+'</span>'+(p.profile?'<img alt="" src="'+IMG+'w185'+esc(p.profile)+'" onerror="this.remove()">':'')+'</span></div>'+
+     '<div style="min-width:0;flex:1"><h1 style="margin:0 0 4px">'+esc(p.name)+'</h1><div class="pstats"><span><b>'+p.count+'</b> watched</span><span>avg <b>'+esc(fmtAvg(p.avg))+'</b></span></div>'+
+     '<p class="small" style="margin:6px 0 0"><a class="linkbtn" href="#/person/'+id+'">Full filmography &amp; bio ›</a></p></div></div></div>';
+  h+='<h2>Watched titles with '+esc(p.name)+'</h2><div id="ptitles">'+titles.map(function(e){
+    var roles=personRolesIn(e,id);
+    return '<a class="wrow" href="#/title/'+e.type+'/'+e.id+'" data-wtitle="'+esc(e.key)+'"><span class="wp">'+(e.poster?'<img loading="lazy" alt="" src="'+IMG+'w92'+e.poster+'">':'')+'</span>'+
+      '<span class="wt"><b>'+esc(e.title)+'</b> <span class="muted">'+(e.year?'('+esc(e.year)+')':'')+'</span><div class="small muted">'+(e.type==='tv'?'TV series':'Movie')+(roles.length?' · '+esc(roles.join(', ')):'')+'</div></span>'+
+      '<span class="wr">'+(e.rating?esc(fmtRating(e.rating)):'<span class="muted">unrated</span>')+'</span></a>';
+  }).join('')+'</div>';
+  if(KEY)h+='<h2>More to discover</h2><div id="punwatched"><button class="btn" data-act="punwatched" data-id="'+id+'">✨ Show their top unwatched titles</button></div>';
+  app.innerHTML=h;
+}
+async function loadPersonUnwatched(id){
+  var box=document.getElementById('punwatched');if(!box)return;
+  box.innerHTML=spinner('Loading…');
+  var p;
+  try{p=await api('/person/'+id,{append_to_response:'combined_credits'})}catch(e){box.innerHTML=errorBox(e);return}
+  if(!document.getElementById('punwatched'))return;
+  var cc=p.combined_credits||{},map=new Map();
+  (cc.cast||[]).concat(cc.crew||[]).forEach(function(c){
+    if(c.media_type!=='movie'&&c.media_type!=='tv')return;
+    if((c.genre_ids||[]).some(function(g){return BAD_GENRES.indexOf(g)>=0}))return;
+    if(!c.poster_path||(c.vote_count||0)<50)return;
+    if(!isReleasedTitle({year:yearOf(c.release_date||c.first_air_date)},c))return;
+    var it=normItem(c);var e=lib[it.key];if(e&&e.status==='watched')return;
+    if(!map.has(it.key))map.set(it.key,it);
+  });
+  var list=Array.from(map.values()).sort(function(a,b){return (b.vote*Math.min(1,b.count/500))-(a.vote*Math.min(1,a.count/500))}).slice(0,12);
+  box.innerHTML=list.length?'<div class="scroller">'+list.map(function(it){return card(it)}).join('')+'</div>':'<div class="muted">No other titles found.</div>';
+}
+
 /* ---------- views ---------- */
 var renderId=0, discFilter='all', discShowLow=false, discExpanding=false, cur=null, libState={tab:'watched',sort:'date',type:'all'}, srch={q:'',type:'all',page:1,total:1,results:[]}, discData=null;
 
@@ -767,7 +1032,9 @@ function viewLibrary(){
   var avg=rated.length?(rated.reduce(function(s,e){return s+e.rating},0)/rated.length):0;
   var h='<h1>My Library</h1><div class="chips">'+
     '<button class="chip'+(libState.tab==='watched'?' on':'')+'" data-act="libtab" data-v="watched">✓ Watched ('+watched.length+')</button>'+
-    '<button class="chip'+(libState.tab==='watchlist'?' on':'')+'" data-act="libtab" data-v="watchlist">🔖 Watchlist ('+wl.length+')</button></div>';
+    '<button class="chip'+(libState.tab==='watchlist'?' on':'')+'" data-act="libtab" data-v="watchlist">🔖 Watchlist ('+wl.length+')</button>'+
+    '<button class="chip'+(libState.tab==='people'?' on':'')+'" data-act="libtab" data-v="people" data-people-tab="1">👥 Top People</button></div>';
+  if(libState.tab==='people'){app.innerHTML=h;renderPeople(app);scheduleAutoBackfill();return}
   if(libState.tab==='watched'&&rated.length)h+='<div class="muted small">'+rated.length+' rated · average '+(prefs.ratingStyle==='stars'?'★ '+(avg/2).toFixed(2):avg.toFixed(1)+'/10')+'</div>';
   var sorts=libState.tab==='watched'?[['date','Date watched'],['rating','My rating'],['added','Recently added'],['title','Title'],['year','Release year']]:[['added','Recently added'],['title','Title'],['year','Release year'],['vote','TMDB rating']];
   if(!sorts.some(function(s){return s[0]===libState.sort}))libState.sort=sorts[0][0];
@@ -830,6 +1097,7 @@ async function viewTitle(type,id,tk){
   try{d=await getDetails(type,id)}catch(e){if(tk!==renderId)return;app.innerHTML=errorBox(e);return}
   if(tk!==renderId)return;
   var s=snapOf(d,type);cur={type:type,d:d,s:s};
+  saveCredits(d,type);
   if(lib[s.key]){Object.assign(lib[s.key],s);persist()}
   var vids=(d.videos&&d.videos.results||[]).filter(function(v){return v.site==='YouTube'});
   var tr=vids.filter(function(v){return v.type==='Trailer'&&v.official})[0]||vids.filter(function(v){return v.type==='Trailer'})[0]||vids.filter(function(v){return v.type==='Teaser'})[0];
@@ -937,7 +1205,7 @@ function viewSettings(first){
   app.innerHTML=h;
 }
 function doExport(){
-  var data={app:'CineLog',version:1,exportedAt:new Date().toISOString(),prefs:prefs,dismissed:Array.from(dismissed),library:lib};
+  var data={app:'CineLog',version:2,exportedAt:new Date().toISOString(),prefs:prefs,dismissed:Array.from(dismissed),library:lib,credits:credits};
   var blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'});
   var a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='cinelog-library-'+today()+'.json';
   document.body.appendChild(a);a.click();setTimeout(function(){URL.revokeObjectURL(a.href);a.remove()},1000);
@@ -961,6 +1229,10 @@ function doImport(text,mode){
   else Object.keys(incoming).forEach(function(k){if(!lib[k]||(incoming[k].updatedAt>(lib[k].updatedAt||0)))lib[k]=incoming[k]});
   if(Array.isArray(obj.dismissed)&&obj.dismissed.length){if(mode==='replace')dismissed=new Set();obj.dismissed.forEach(function(k){dismissed.add(k)});store.set('cinelog.dismissed',Array.from(dismissed))}
   if(obj.prefs&&typeof obj.prefs==='object'&&mode==='replace'){if(obj.prefs.ratingStyle)prefs.ratingStyle=obj.prefs.ratingStyle;if(obj.prefs.region)prefs.region=obj.prefs.region;if(obj.prefs.discSort)prefs.discSort=obj.prefs.discSort;if(obj.prefs.discEra)prefs.discEra=obj.prefs.discEra;savePrefs()}
+  if(mode==='replace')credits={};
+  if(obj.credits&&typeof obj.credits==='object'&&!Array.isArray(obj.credits))Object.keys(obj.credits).forEach(function(k){var c=obj.credits[k];if(c&&typeof c==='object'&&(!credits[k]||mode==='replace'||(c.v||0)>=(credits[k].v||0)))credits[k]=c});
+  persistCredits();
+  bfState.autoTried=false;
   persist();invalidateTaste();
   toast('Imported '+n+' titles ('+mode+')');viewSettings();
 }
@@ -971,11 +1243,13 @@ function route(){
   var h=location.hash.replace(/^#\/?/,''),p=h.split('/');
   window.scrollTo(0,0);
   if(!KEY&&p[0]!=='settings'){location.hash='#/settings';return}
+  scheduleAutoBackfill();
   try{
     switch(p[0]){
       case 'settings':viewSettings();break;
       case 'search':viewSearch(tk);break;
-      case 'library':viewLibrary();break;
+      case 'library':if(libState.tab==='people'&&location.hash!=='#/people')libState.tab='watched';viewLibrary();break;
+      case 'people':libState.tab='people';setTab('library');if(p[1]&&/^\d+$/.test(p[1]))viewPeoplePerson(p[1]);else viewLibrary();scheduleAutoBackfill();break;
       case 'title':if((p[1]==='movie'||p[1]==='tv')&&/^\d+$/.test(p[2]||''))viewTitle(p[1],p[2],tk);else location.hash='#/discover';break;
       case 'person':if(/^\d+$/.test(p[1]||''))viewPerson(p[1],tk);else location.hash='#/discover';break;
       default:viewDiscover(tk,false);
@@ -1007,7 +1281,10 @@ app.addEventListener('click',function(ev){
     case 'dismiss':{var k=el.getAttribute('data-key');dismissed.add(k);store.set('cinelog.dismissed',Array.from(dismissed));drawDiscover();toast('Hidden from recommendations');break}
     case 'qw':quickWatchlist(el.getAttribute('data-type'),el.getAttribute('data-id'),el);break;
     case 'more':runSearch(true);break;
-    case 'libtab':libState.tab=el.getAttribute('data-v');viewLibrary();break;
+    case 'libtab':libState.tab=el.getAttribute('data-v');if(location.hash==='#/people'&&libState.tab!=='people'){history.replaceState(null,'','#/library')}viewLibrary();break;
+    case 'prole':peopleState.role=el.getAttribute('data-v');drawPeople();break;
+    case 'backfill':backfillCredits(true);break;
+    case 'punwatched':loadPersonUnwatched(parseInt(el.getAttribute('data-id'),10));break;
     case 'dwl':if(cur){var e1=lib[cur.s.key];if(e1&&e1.status==='watchlist'){delete lib[cur.s.key];persist()}else upsert(cur.s,{status:'watchlist'});redrawActions()}break;
     case 'dwatched':if(cur){var e2=lib[cur.s.key];if(!e2||e2.status!=='watched'){upsert(cur.s,{status:'watched',rating:null,watchedDate:today()});invalidateTaste();toast('Marked as watched – add your rating')}redrawActions()}break;
     case 'dremove':if(cur){var e3=lib[cur.s.key];if(e3&&(!e3.rating||confirm('Remove “'+e3.title+'” and its rating from your library?'))){delete lib[cur.s.key];persist();invalidateTaste();redrawActions()}}break;
@@ -1021,7 +1298,7 @@ app.addEventListener('click',function(ev){
     case 'export':doExport();break;
     case 'import':{var f=$('#file');f.setAttribute('data-mode',el.getAttribute('data-mode'));f.value='';f.click();break}
     case 'resetdismiss':dismissed=new Set();store.set('cinelog.dismissed',[]);toast('Dismissed recommendations restored');viewSettings();break;
-    case 'wipe':if(confirm('Delete your whole library and ratings from this browser? Export first if unsure.')){lib={};dismissed=new Set();persist();invalidateTaste();store.set('cinelog.dismissed',[]);toast('All data deleted');viewSettings()}break;
+    case 'wipe':if(confirm('Delete your whole library and ratings from this browser? Export first if unsure.')){lib={};credits={};persistCredits();dismissed=new Set();persist();invalidateTaste();store.set('cinelog.dismissed',[]);toast('All data deleted');viewSettings()}break;
   }
 });
 app.addEventListener('change',function(ev){
@@ -1041,12 +1318,14 @@ app.addEventListener('change',function(ev){
     case 'pstyle':prefs.ratingStyle=el.value;savePrefs();invalidateTaste();toast('Rating style updated');break;
     case 'discsort':prefs.discSort=(el.value==='pop'||el.value==='year')?el.value:'match';savePrefs();drawDiscover();break;
     case 'discera':prefs.discEra=(el.value==='5'||el.value==='10'||el.value==='2000')?el.value:'any';savePrefs();drawDiscover();expandDiscover();break;
+    case 'psortpeople':peopleState.sort=el.value;drawPeople();break;
     case 'pregion':prefs.region=el.value;savePrefs();break;
     case 'date':if(cur&&lib[cur.s.key]){lib[cur.s.key].watchedDate=el.value||'';lib[cur.s.key].updatedAt=Date.now();persist()}break;
   }
 });
 app.addEventListener('input',function(ev){
   if(ev.target.id==='q'){srch.q=ev.target.value;clearTimeout(searchTimer);searchTimer=setTimeout(function(){runSearch(false)},400)}
+  if(ev.target.id==='pq'){peopleState.q=ev.target.value;drawPeople(true)}
 });
 app.addEventListener('keydown',function(ev){
   if(ev.key==='Enter'&&ev.target.id==='key')saveKey(false);
@@ -1061,7 +1340,7 @@ async function quickWatchlist(type,id,btn){
   if(e&&e.status==='watchlist'){delete lib[key];persist();toast('Removed from watchlist');updateMarkers(key);if(location.hash==='#/library')viewLibrary();return}
   if(e&&e.status==='watched'){toast('Already marked as watched');return}
   btn.disabled=true;
-  try{var d=await getDetails(type,id);upsert(snapOf(d,type),{status:'watchlist'});toast('Added to watchlist')}
+  try{var d=await getDetails(type,id);upsert(snapOf(d,type),{status:'watchlist'});saveCredits(d,type);toast('Added to watchlist')}
   catch(err){toast(errMsg(err))}
   btn.disabled=false;updateMarkers(key);
 }

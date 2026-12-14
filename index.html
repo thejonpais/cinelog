@@ -67,6 +67,36 @@ input:focus,select:focus{outline:2px solid var(--ac);border-color:transparent}
 .pred-reasons li{margin:4px 0}
 .pred-unlock{margin:8px 0 0}
 
+.card.selmode .pl{cursor:pointer}
+.card.selmode .qb,.card.selmode .xb{display:none}
+.card .ck{position:absolute;left:6px;top:6px;width:30px;height:30px;border-radius:50%;background:rgba(0,0,0,.65);border:2px solid #fff;display:none;align-items:center;justify-content:center;font-size:17px;font-weight:800;color:#fff;z-index:2}
+.card.selmode .ck{display:flex}
+.card.selmode .xb{display:none}
+.card.selmode.picked .ck{background:var(--ac);border-color:#fff}
+.card.selmode.picked .pl{outline:3px solid var(--ac);outline-offset:-1px;box-shadow:0 0 0 2px rgba(124,92,255,.35)}
+.card.selmode .tp{display:none}
+#bulkbar{position:fixed;left:0;right:0;bottom:0;z-index:35;background:rgba(21,25,34,.98);border-top:1px solid var(--line);padding:10px 12px calc(10px + env(safe-area-inset-bottom));display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap}
+#bulkbar .cnt{font-weight:700;margin-right:4px}
+@media(max-width:700px){#bulkbar{bottom:calc(70px + env(safe-area-inset-bottom));padding-bottom:10px}}
+body.bulkon main{padding-bottom:150px}
+#sheet{position:fixed;inset:0;z-index:45;background:rgba(0,0,0,.6);display:flex;align-items:flex-end;justify-content:center}
+#sheet .sh{background:var(--bg);border:1px solid var(--line);border-radius:18px 18px 0 0;width:100%;max-width:720px;max-height:92vh;display:flex;flex-direction:column}
+#sheet .shd,#sheet .shf{padding:12px 16px;border-bottom:1px solid var(--line)}
+#sheet .shf{border-bottom:0;border-top:1px solid var(--line);padding-bottom:calc(12px + env(safe-area-inset-bottom));display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+#sheet .shb{overflow-y:auto;padding:8px 16px;-webkit-overflow-scrolling:touch}
+#sheet h2{margin:0}
+.bulkall{background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:6px 0 10px}
+.brow{display:flex;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
+.brow .bp{flex:0 0 52px;width:52px;aspect-ratio:2/3;border-radius:6px;overflow:hidden;background:var(--bg3)}
+.brow .bp img{width:100%;height:100%;object-fit:cover;display:block}
+.brow .bi{flex:1;min-width:0}
+.bstars{display:inline-flex;font-size:28px;cursor:pointer;user-select:none;-webkit-user-select:none;touch-action:manipulation;line-height:1}
+.bnums{display:flex;gap:4px;flex-wrap:wrap;margin-top:4px}
+.bnums button{width:32px;height:32px;border-radius:8px;background:var(--bg3);border:1px solid var(--line);font-weight:700;font-size:13px;padding:0}
+.bnums button.on{background:var(--gold);color:#111;border-color:var(--gold)}
+.bctl{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:6px}
+.bctl input[type=month]{background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:7px 10px;color-scheme:dark}
+
 .lib-chips{position:sticky}
 .prow{display:flex;gap:12px;align-items:center;padding:9px 10px;border-radius:12px;background:var(--bg2);border:1px solid var(--line);margin:7px 0;min-width:0}
 .prow:hover{border-color:var(--ac2)}
@@ -884,7 +914,166 @@ async function loadPersonUnwatched(id){
     if(!map.has(it.key))map.set(it.key,it);
   });
   var list=Array.from(map.values()).sort(function(a,b){return (b.vote*Math.min(1,b.count/500))-(a.vote*Math.min(1,a.count/500))}).slice(0,12);
-  box.innerHTML=list.length?'<div class="scroller">'+list.map(function(it){return card(it)}).join('')+'</div>':'<div class="muted">No other titles found.</div>';
+  bulk.unwatched=list;
+  box.innerHTML=list.length?'<div class="row" style="margin-bottom:8px"><button class="btn'+(bulk.on&&bulk.scope==='unwatched'?' on':'')+'" data-act="bulktoggle" data-scope="unwatched">'+(bulk.on&&bulk.scope==='unwatched'?'✕ Done selecting':'☑ Select')+'</button></div><div class="scroller">'+list.map(function(it){return card(it)}).join('')+'</div>':'<div class="muted">No other titles found.</div>';
+  applySelectMode();
+}
+
+
+/* ---------- date display helpers ---------- */
+var MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+function fmtWatched(e){
+  var d=e&&e.watchedDate;if(!d)return '';
+  d=String(d);
+  if(e.watchedPrecision==='month'||/^\d{4}-\d{2}$/.test(d)){var m=parseInt(d.slice(5,7),10);return (MON[m-1]||'')+' '+d.slice(0,4)}
+  return d;
+}
+function dateSortKey(d){d=String(d||'');return /^\d{4}-\d{2}$/.test(d)?d+'-01':d}
+function monthToStored(ym){return /^\d{4}-\d{2}$/.test(ym||'')?ym+'-01':''}
+
+/* ---------- bulk mark as watched ---------- */
+var bulk={on:false,scope:null,sel:new Map(),sheet:null,unwatched:[],saving:false};
+function bulkScopeEl(){return bulk.scope==='unwatched'?document.getElementById('punwatched'):document.getElementById('fgrid')}
+function bulkScopeItems(){
+  if(bulk.scope==='unwatched')return bulk.unwatched||[];
+  return (pstate&&pstate.shown)||[];
+}
+function applySelectMode(){
+  $$('.card.selmode,.card.picked').forEach(function(c){c.classList.remove('selmode','picked')});
+  var bar=document.getElementById('bulkbar');
+  if(!bulk.on){if(bar)bar.remove();document.body.classList.remove('bulkon');return}
+  var root=bulkScopeEl();
+  if(root)$$('.card',root).forEach(function(c){
+    c.classList.add('selmode');
+    var k=c.getAttribute('data-key');
+    if(bulk.sel.has(k))c.classList.add('picked');
+    var pl=c.querySelector('.pl');
+    if(pl&&!pl.querySelector('.ck')){var ck=document.createElement('span');ck.className='ck';pl.appendChild(ck)}
+    var c2=pl&&pl.querySelector('.ck');if(c2)c2.textContent=bulk.sel.has(k)?'✓':'';
+  });
+  if(!bar){bar=document.createElement('div');bar.id='bulkbar';document.body.appendChild(bar)}
+  document.body.classList.add('bulkon');
+  var n=bulk.sel.size;
+  bar.innerHTML='<span class="cnt">'+n+' selected</span><button class="btn" data-act="bulkselall">Select all</button><button class="btn" data-act="bulkselnone">None</button>'+
+    '<button class="btn pri" data-act="bulkreview"'+(n?'':' disabled')+'>Next: rate &amp; date ›</button><button class="btn" data-act="bulkcancel">Cancel</button>';
+}
+function bulkExit(silent){
+  var ub=document.querySelector('[data-act=bulktoggle][data-scope="unwatched"]');if(ub){ub.textContent='☑ Select';ub.classList.remove('on')}
+  bulk.on=false;bulk.scope=null;bulk.sel=new Map();bulkCloseSheet();
+  if(!silent){if(document.getElementById('fgrid')&&pstate)drawFilm();else applySelectMode()}
+  applySelectMode();
+}
+function bulkToggleCard(card){
+  var k=card.getAttribute('data-key');
+  if(bulk.sel.has(k))bulk.sel.delete(k);
+  else{
+    var it=bulkScopeItems().filter(function(i){return i.key===k})[0];
+    if(!it&&lib[k])it=lib[k];
+    if(it)bulk.sel.set(k,it);
+  }
+  applySelectMode();
+}
+function bulkStarsHTML(r,key){
+  var h='<div class="bstars" data-bkey="'+esc(key)+'" role="slider" aria-label="Rating">';
+  for(var i=0;i<5;i++){var f=Math.max(0,Math.min(2,(r||0)-i*2))/2*100;h+='<span class="star" data-i="'+i+'"><span class="fill" style="width:'+f+'%">★</span>★</span>'}
+  return h+'</div>';
+}
+function bulkRatingCtl(r,key){
+  if(prefs.ratingStyle==='stars')return bulkStarsHTML(r,key);
+  var h='<div class="bnums">';for(var n=1;n<=10;n++)h+='<button data-act="brate" data-bkey="'+esc(key)+'" data-v="'+n+'" class="'+(r===n?'on':'')+'">'+n+'</button>';
+  return h+'</div>';
+}
+function bulkRowState(key){
+  if(key==='*')return bulk.sheet.all;
+  return bulk.sheet.rows[key];
+}
+function bulkMonthValue(st){return st.month||''}
+function bulkOpenSheet(){
+  if(!bulk.sel.size)return;
+  var rows={};
+  bulk.sel.forEach(function(it,k){
+    var e=lib[k],r=null,mo='';
+    if(e&&e.status==='watched'){
+      r=e.rating||null;
+      if(e.watchedDate)mo=String(e.watchedDate).slice(0,7);
+    }
+    rows[k]={it:it,rating:r,month:mo,existing:!!(e&&e.status==='watched'),origDate:e&&e.watchedDate||'',origPrec:e&&e.watchedPrecision||''};
+  });
+  bulk.sheet={rows:rows,all:{rating:null,month:''}};
+  var el=document.createElement('div');el.id='sheet';document.body.appendChild(el);
+  bulkRenderSheet();
+}
+function bulkCloseSheet(){var el=document.getElementById('sheet');if(el)el.remove();bulk.sheet=null}
+function bulkRenderSheet(){
+  var el=document.getElementById('sheet');if(!el||!bulk.sheet)return;
+  var rows=bulk.sheet.rows,keys=Object.keys(rows),all=bulk.sheet.all;
+  var h='<div class="sh" role="dialog" aria-label="Mark selected titles watched"><div class="shd row"><h2>Mark '+keys.length+' title'+(keys.length===1?'':'s')+' watched</h2><span class="spacer"></span><button class="btn" data-act="sheetback">‹ Back</button></div><div class="shb">';
+  h+='<div class="bulkall"><b>Apply to all</b><div class="bctl">'+bulkRatingCtl(all.rating,'*')+(all.rating?'<span class="muted small">'+esc(fmtRating(all.rating))+'</span> <button class="linkbtn" data-act="bclear" data-bkey="*">clear</button>':'')+'</div>'+
+     '<div class="bctl"><label class="muted small">Month &amp; year</label><input type="month" data-bmonth="*" value="'+esc(all.month)+'" max="'+today().slice(0,7)+'"><button class="btn" data-act="bapplyall">Apply to all</button></div>'+
+     '<div class="small muted" style="margin-top:6px">Rating and date are optional. Leave a title blank to keep it unrated / undated.</div></div>';
+  keys.forEach(function(k){
+    var st=rows[k],it=st.it;
+    h+='<div class="brow" data-brow="'+esc(k)+'"><div class="bp">'+poster(it,'w92')+'</div><div class="bi"><b>'+esc(it.title)+'</b> <span class="muted">'+(it.year?'('+esc(it.year)+')':'')+'</span>'+
+      (st.existing?' <span class="mk" style="position:static;display:inline-flex"><span class="w">✓ already watched</span></span>':'')+
+      '<div class="bctl">'+bulkRatingCtl(st.rating,k)+'<span class="muted small">'+(st.rating?esc(fmtRating(st.rating)):'no rating')+'</span>'+(st.rating?'<button class="linkbtn" data-act="bclear" data-bkey="'+esc(k)+'">clear</button>':'')+'</div>'+
+      '<div class="bctl"><label class="muted small">Watched</label><input type="month" data-bmonth="'+esc(k)+'" value="'+esc(st.month)+'" max="'+today().slice(0,7)+'">'+
+      (st.origDate&&st.origPrec!=='month'&&st.month===String(st.origDate).slice(0,7)?'<span class="muted small">saved as '+esc(st.origDate)+'</span>':'')+'</div></div></div>';
+  });
+  h+='</div><div class="shf"><button class="btn" data-act="bulkcancel">Cancel</button><button class="btn pri" data-act="bulksave"'+(bulk.saving?' disabled':'')+'>'+(bulk.saving?'Saving…':'✓ Save '+keys.length+' watched')+'</button></div></div>';
+  el.innerHTML=h;
+}
+function bulkSetRating(key,v){
+  if(!bulk.sheet)return;
+  if(key==='*'){bulk.sheet.all.rating=v;bulkRenderSheet();return}
+  var st=bulk.sheet.rows[key];if(!st)return;
+  st.rating=(v>=1&&v<=10)?v:null;bulkRenderSheet();
+}
+function bulkSetMonth(key,v){
+  if(!bulk.sheet)return;
+  if(key==='*'){bulk.sheet.all.month=v;return}
+  var st=bulk.sheet.rows[key];if(st)st.month=v;
+}
+async function bulkSave(){
+  if(!bulk.sheet||bulk.saving)return;
+  bulk.saving=true;bulkRenderSheet();
+  var rows=bulk.sheet.rows,keys=Object.keys(rows),n=0,failed=0;
+  await pmap(keys,async function(k){
+    var st=rows[k],it=st.it,type=it.type,id=it.id;
+    var old=lib[k],snap=null;
+    var haveFull=old&&Array.isArray(old.cast)&&old.cast.length&&Array.isArray(old.genres)&&old.genres.length;
+    if(!haveFull){
+      try{var d=await getDetails(type,id);snap=snapOf(d,type);saveCredits(d,type)}catch(e){failed++}
+    }
+    if(!snap){
+      if(old&&old.title)snap={key:k};
+      else snap={key:k,id:id,type:type,title:it.title,year:it.year||'',poster:it.poster||null,vote:it.vote||0};
+    }
+    var patch={status:'watched'};
+    patch.rating=st.rating||null;
+    if(st.month){
+      var sameMonth=st.origDate&&String(st.origDate).slice(0,7)===st.month;
+      if(sameMonth&&st.existing){patch.watchedDate=st.origDate;if(st.origPrec)patch.watchedPrecision=st.origPrec;else delete patch.watchedPrecision}
+      else{patch.watchedDate=monthToStored(st.month);patch.watchedPrecision='month'}
+    }else{patch.watchedDate='';delete patch.watchedPrecision}
+    var now=Date.now();
+    var base=Object.assign({},lib[k]||{addedAt:now},snap,patch,{updatedAt:now});
+    if(!st.month)delete base.watchedPrecision;
+    else if(st.existing&&st.origPrec!=='month'&&st.origDate&&String(st.origDate).slice(0,7)===st.month)delete base.watchedPrecision;
+    lib[k]=base;n++;
+  },4);
+  persist();invalidateTaste();
+  bfState.autoTried=false;
+  bulk.saving=false;
+  var keys2=keys.slice();
+  bulkExit(true);
+  if(document.getElementById('fgrid')&&pstate)drawFilm();
+  keys2.forEach(updateMarkers);
+  var uw=document.getElementById('punwatched');
+  if(uw){/* refresh unwatched list so newly watched titles drop out */
+    var m=location.hash.match(/^#\/people\/(\d+)/);if(m&&uw.querySelector('.card'))loadPersonUnwatched(parseInt(m[1],10));
+  }
+  toast('Marked '+n+' title'+(n===1?'':'s')+' watched'+(failed?' ('+failed+' saved without full details)':''));
+  scheduleAutoBackfill();
 }
 
 /* ---------- views ---------- */
@@ -1045,7 +1234,7 @@ function viewLibrary(){
   list.sort(function(a,b){
     switch(S){
       case 'rating':return num(b.rating)-num(a.rating)||(b.updatedAt-a.updatedAt);
-      case 'date':return String(b.watchedDate||'').localeCompare(String(a.watchedDate||''))||(b.updatedAt-a.updatedAt);
+      case 'date':return dateSortKey(b.watchedDate).localeCompare(dateSortKey(a.watchedDate))||(b.updatedAt-a.updatedAt);
       case 'title':return a.title.localeCompare(b.title);
       case 'year':return num(parseInt(b.year))-num(parseInt(a.year));
       case 'vote':return num(b.vote)-num(a.vote);
@@ -1054,7 +1243,7 @@ function viewLibrary(){
   });
   if(!list.length)h+='<div class="empty">'+(libState.tab==='watched'?'Nothing here yet. Find a title in <a href="#/search" style="text-decoration:underline">Search</a> and mark it watched with a rating.':'Your watchlist is empty. Tap 🔖 on any title to add it.')+'</div>';
   else h+='<div class="grid">'+list.map(function(e){
-    var sub2=e.status==='watched'?[e.rating?fmtRating(e.rating):'No rating',e.watchedDate||''].filter(Boolean).join(' · '):'';
+    var sub2=e.status==='watched'?[e.rating?fmtRating(e.rating):'No rating',fmtWatched(e)].filter(Boolean).join(' · '):'';
     return card(e,{sub:e.year,sub2:sub2,quick:e.status!=='watched'});
   }).join('')+'</div>';
   app.innerHTML=h;
@@ -1085,7 +1274,11 @@ function actionsHTML(){
     }else{
       h+='<div class="nums">';for(var n=1;n<=10;n++)h+='<button data-act="rate" data-v="'+n+'" class="'+(r===n?'on':'')+'">'+n+'</button>';h+='</div>';
     }
-    h+='<div class="row" style="margin-top:12px"><label class="muted small" for="wdate">Date watched (optional)</label><input id="wdate" type="date" data-act="date" value="'+esc(e.watchedDate||'')+'" max="'+today()+'"></div></div>';
+    if(e.watchedPrecision==='month'&&e.watchedDate){
+      h+='<div class="row" style="margin-top:12px"><label class="muted small" for="wdate">Month watched (optional)</label><input id="wdate" type="month" data-act="month" value="'+esc(String(e.watchedDate).slice(0,7))+'" max="'+today().slice(0,7)+'"><button class="linkbtn" data-act="useday">Use exact day</button></div></div>';
+    }else{
+      h+='<div class="row" style="margin-top:12px"><label class="muted small" for="wdate">Date watched (optional)</label><input id="wdate" type="date" data-act="date" value="'+esc(e.watchedDate||'')+'" max="'+today()+'"><button class="linkbtn" data-act="usemonth">Month &amp; year only</button></div></div>';
+    }
   }
   return h;
 }
@@ -1173,7 +1366,8 @@ function drawFilm(){
   var tabs=[['all','All']].concat(['Acting','Directing','Creating','Writing','Producing'].filter(function(d){return S.counts[d]}).map(function(d){return [d,d]}));
   var c='<div class="chips">'+tabs.map(function(t){return '<button class="chip'+(S.dept===t[0]?' on':'')+'" data-act="pdept" data-v="'+t[0]+'">'+t[1]+' ('+S.counts[t[0]]+')</button>'}).join('')+'</div>'+
    '<div class="row" style="margin-bottom:10px"><select data-act="psort"><option value="pop"'+(S.sort==='pop'?' selected':'')+'>Sort: Popularity</option><option value="year"'+(S.sort==='year'?' selected':'')+'>Sort: Newest first</option><option value="old"'+(S.sort==='old'?' selected':'')+'>Sort: Oldest first</option></select>'+
-   '<select data-act="ptype"><option value="all"'+(S.type==='all'?' selected':'')+'>Movies &amp; series</option><option value="movie"'+(S.type==='movie'?' selected':'')+'>Movies only</option><option value="tv"'+(S.type==='tv'?' selected':'')+'>Series only</option></select></div>';
+   '<select data-act="ptype"><option value="all"'+(S.type==='all'?' selected':'')+'>Movies &amp; series</option><option value="movie"'+(S.type==='movie'?' selected':'')+'>Movies only</option><option value="tv"'+(S.type==='tv'?' selected':'')+'>Series only</option></select>'+
+   '<button class="btn'+(bulk.on&&bulk.scope==='film'?' on':'')+'" data-act="bulktoggle" data-scope="film">'+(bulk.on&&bulk.scope==='film'?'✕ Done selecting':'☑ Select')+'</button></div>';
   $('#fcontrols').innerHTML=c;
   var list=S.items.filter(function(i){return (S.dept==='all'||i.depts.has(S.dept))&&(S.type==='all'||i.type===S.type)});
   var yr=function(i){return parseInt(i.year)||0};
@@ -1183,7 +1377,9 @@ function drawFilm(){
     return b.pop-a.pop;
   });
   var shown=list.slice(0,S.limit);
+  S.shown=list;
   $('#fgrid').innerHTML=list.length?'<div class="grid">'+shown.map(function(i){return card(i,{sub2:Array.from(i.roles).slice(0,2).join(', ')})}).join('')+'</div>'+(list.length>S.limit?'<div class="center"><button class="btn" data-act="pmore">Show more ('+(list.length-S.limit)+' left)</button></div>':''):'<div class="empty">No credits in this category.</div>';
+  applySelectMode();
 }
 
 /* settings */
@@ -1240,6 +1436,7 @@ function doImport(text,mode){
 /* ---------- router ---------- */
 function route(){
   var tk=++renderId;
+  bulkExit(true);
   var h=location.hash.replace(/^#\/?/,''),p=h.split('/');
   window.scrollTo(0,0);
   if(!KEY&&p[0]!=='settings'){location.hash='#/settings';return}
@@ -1259,7 +1456,17 @@ function route(){
 window.addEventListener('hashchange',route);
 
 /* ---------- events ---------- */
-app.addEventListener('click',function(ev){
+document.addEventListener('click',function(ev){
+  if(bulk.on&&!bulk.sheet){
+    var sc=bulkScopeEl(),cd=ev.target.closest('.card');
+    if(sc&&cd&&sc.contains(cd)&&!ev.target.closest('#bulkbar')){ev.preventDefault();ev.stopPropagation();bulkToggleCard(cd);return}
+  }
+  var bstar=ev.target.closest('.bstars');
+  if(bstar){
+    var bs=ev.target.closest('.star');if(!bs)return;
+    var brc=bs.getBoundingClientRect(),bhalf=(ev.clientX-brc.left)<brc.width/2;
+    bulkSetRating(bstar.getAttribute('data-bkey'),parseInt(bs.getAttribute('data-i'),10)*2+(bhalf?1:2));return;
+  }
   var el=ev.target.closest('[data-act]');
   var starEl=ev.target.closest('.stars');
   if(starEl){
@@ -1271,6 +1478,18 @@ app.addEventListener('click',function(ev){
   var act=el.getAttribute('data-act');
   switch(act){
     case 'retry':route();break;
+    case 'bulktoggle':{var scope=el.getAttribute('data-scope');if(bulk.on&&bulk.scope===scope){bulkExit()}else{bulkExit(true);bulk.on=true;bulk.scope=scope;bulk.sel=new Map();if(scope==='film')drawFilm();else{var ub=document.querySelector('[data-act=bulktoggle][data-scope="unwatched"]');if(ub){ub.textContent='✕ Done selecting';ub.classList.add('on')}applySelectMode()}var sb=document.querySelector('[data-act=bulktoggle][data-scope="'+scope+'"]');}break}
+    case 'bulkcancel':bulkExit();break;
+    case 'bulkselall':bulkScopeItems().forEach(function(i){bulk.sel.set(i.key,i)});applySelectMode();break;
+    case 'bulkselnone':bulk.sel=new Map();applySelectMode();break;
+    case 'bulkreview':bulkOpenSheet();break;
+    case 'sheetback':bulkCloseSheet();break;
+    case 'brate':bulkSetRating(el.getAttribute('data-bkey'),parseInt(el.getAttribute('data-v'),10));break;
+    case 'bclear':bulkSetRating(el.getAttribute('data-bkey'),0);break;
+    case 'bapplyall':if(bulk.sheet){var a=bulk.sheet.all;Object.keys(bulk.sheet.rows).forEach(function(k){if(a.rating)bulk.sheet.rows[k].rating=a.rating;if(a.month)bulk.sheet.rows[k].month=a.month});bulkRenderSheet()}break;
+    case 'bulksave':bulkSave();break;
+    case 'usemonth':if(cur&&lib[cur.s.key]){var em=lib[cur.s.key];if(em.watchedDate){em.watchedDate=String(em.watchedDate).slice(0,7)+'-01';em.watchedPrecision='month'}else{em.watchedPrecision='month';em.watchedDate=''}persist();redrawActions()}break;
+    case 'useday':if(cur&&lib[cur.s.key]){delete lib[cur.s.key].watchedPrecision;persist();redrawActions()}break;
     case 'seg':{
       var sg=el.getAttribute('data-seg'),v=el.getAttribute('data-v');
       if(sg==='disc'){discFilter=v;drawDiscover();expandDiscover()}
@@ -1301,7 +1520,9 @@ app.addEventListener('click',function(ev){
     case 'wipe':if(confirm('Delete your whole library and ratings from this browser? Export first if unsure.')){lib={};credits={};persistCredits();dismissed=new Set();persist();invalidateTaste();store.set('cinelog.dismissed',[]);toast('All data deleted');viewSettings()}break;
   }
 });
-app.addEventListener('change',function(ev){
+document.addEventListener('change',function(ev){
+  var bm=ev.target.getAttribute&&ev.target.getAttribute('data-bmonth');
+  if(bm!=null&&bulk.sheet){bulkSetMonth(bm,ev.target.value||'');return}
   var el=ev.target,act=el.getAttribute&&el.getAttribute('data-act');
   if(el.id==='file'){
     var f=el.files&&el.files[0];if(!f)return;
@@ -1320,7 +1541,8 @@ app.addEventListener('change',function(ev){
     case 'discera':prefs.discEra=(el.value==='5'||el.value==='10'||el.value==='2000')?el.value:'any';savePrefs();drawDiscover();expandDiscover();break;
     case 'psortpeople':peopleState.sort=el.value;drawPeople();break;
     case 'pregion':prefs.region=el.value;savePrefs();break;
-    case 'date':if(cur&&lib[cur.s.key]){lib[cur.s.key].watchedDate=el.value||'';lib[cur.s.key].updatedAt=Date.now();persist()}break;
+    case 'date':if(cur&&lib[cur.s.key]){lib[cur.s.key].watchedDate=el.value||'';delete lib[cur.s.key].watchedPrecision;lib[cur.s.key].updatedAt=Date.now();persist()}break;
+    case 'month':if(cur&&lib[cur.s.key]){lib[cur.s.key].watchedDate=monthToStored(el.value);lib[cur.s.key].watchedPrecision='month';lib[cur.s.key].updatedAt=Date.now();persist()}break;
   }
 });
 app.addEventListener('input',function(ev){
